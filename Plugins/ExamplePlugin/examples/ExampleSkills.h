@@ -16,8 +16,10 @@
 //   4. Stat Sets/DPS  — EnumerateSkillStats: the game's evaluated per-skill
 //                       stat containers ({stat_id, value} pairs, stat_id =
 //                       Stats.dat row + 1) + how to read the DPS family
-//                       (691 aps*100 / 692 dps*100 / 695 cps*100 — VIRTUAL
-//                       stats, present only where the game evaluated them).
+//                       (690 aps*100 / 691 dps*100 / 694 cps*100 on PoE2 1.0
+//                       — VIRTUAL stats, present only where the game evaluated
+//                       them). Stat ids move with every game patch: re-derive
+//                       them from Stats.dat by Id (691/692/695 before 1.0).
 // ============================================================================
 #pragma once
 
@@ -150,7 +152,7 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
     // IsOnSkillBar && SkillSlotIndex == i (host-decoded from the skill's packed
     // id — see SkillBarDecode.h). This is exactly what a DPS-over-the-bar overlay
     // needs: walk slots 0..N, resolve the skill, read its game-computed DPS
-    // (stat 692, EnumerateSkillStats) and draw it over that icon.
+    // (stat 691 on PoE2 1.0, EnumerateSkillStats) and draw it over that icon.
     if (ImGui::CollapsingHeader(I18n::TrId("skills_bar_dps"), ImGuiTreeNodeFlags_DefaultOpen)) {
         int maxSlot = -1;
         for (const auto& s : skills)
@@ -183,7 +185,7 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
                 // SkillDetailsAddr is fresh. Pull the game-computed DPS.
                 int dps100 = -1;
                 for (const auto& e : ctx->Components.EnumerateSkillStats(found->SkillDetailsAddr)) {
-                    if (e.StatId == 692) { dps100 = e.Value; break; }
+                    if (e.StatId == 691) { dps100 = e.Value; break; }  // hundred_times_damage_per_second
                 }
                 ImGui::TableNextColumn();
                 if (dps100 >= 0) ImGui::TextColored(ImVec4(0.3f, 1, 0.3f, 1), "%.2f", dps100 / 100.0);
@@ -422,8 +424,8 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
     // skill's CURRENT-CONTEXT set — always present, persists with panels
     // closed, and carries the DPS the in-game skills panel shows. Later sets
     // are per-part stat sets (summon/command skills — the minion damage lives
-    // there). The DPS family (691 = attacks/s*100, 692 = DPS*100,
-    // 695 = casts/s*100, 1982/1983 = avg damage *100) is computed by the game
+    // there). The DPS family (PoE2 1.0 ids: 690 = attacks/s*100, 691 = DPS*100,
+    // 694 = casts/s*100, 1964/1965 = avg damage *100) is computed by the game
     // for contexts it displays; alt contexts (infusion tabs, weapon swap) are
     // evaluated transiently and may not be present.
     if (ImGui::CollapsingHeader(I18n::TrId("skills_stat_sets"))) {
@@ -459,13 +461,14 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
                     if (slot.set < 0) { slot.set = e.SetIndex; slot.value = e.Value; }
                 };
                 switch (e.StatId) {
-                    case 691:  take(aps);      break;  // hundred_times_attacks_per_second
-                    case 692:  take(dps);      break;  // hundred_times_damage_per_second
-                    case 695:  take(cps);      break;  // hundred_times_casts_per_second
-                    case 1982: take(avg_hit);  break;  // hundred_times_average_damage_per_hit
-                    case 1983: take(avg_use);  break;  // hundred_times_average_damage_per_skill_use
-                    case 2079: take(show_avg); break;  // skill_show_average_damage_instead_of_dps
-                    case 694:  take(cast_ms);  break;  // base_spell_cast_time_ms
+                    // PoE2 1.0 (11.12.2026) runtime ids, Stats.dat row + 1 by Id.
+                    case 690:  take(aps);      break;  // hundred_times_attacks_per_second
+                    case 691:  take(dps);      break;  // hundred_times_damage_per_second
+                    case 694:  take(cps);      break;  // hundred_times_casts_per_second
+                    case 1964: take(avg_hit);  break;  // hundred_times_average_damage_per_hit
+                    case 1965: take(avg_use);  break;  // hundred_times_average_damage_per_skill_use
+                    case 2062: take(show_avg); break;  // skill_show_average_damage_instead_of_dps
+                    case 693:  take(cast_ms);  break;  // base_spell_cast_time_ms
                 }
             }
 

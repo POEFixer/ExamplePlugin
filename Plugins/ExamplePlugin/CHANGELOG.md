@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.7
+
+- Path of Exile 2 1.0: the Skills page names the game's 1.0 stat ids (DPS, attacks and casts per second, average damage, the "shows average damage" flag).
+
 ## 1.0.6
 
 - Built with the current plugin SDK headers (desktop 396: the Well of Souls offers; desktop 395: merchant tab listings and item granted skills). Nothing changes in what the plugin does.
