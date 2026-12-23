@@ -393,7 +393,7 @@
   "skills_stat_sets_skill": "Compétence",
   "skills_game_dps": "DPS calculé par le jeu : {dps}",
   "skills_game_dps_source": "(stat 691, ensemble {set})",
-  "skills_shows_average": "Cette compétence affiche les DÉGÂTS MOYENS au lieu du DPS (stat 2062 définie)",
+  "skills_shows_average": "Cette compétence affiche les DÉGÂTS MOYENS au lieu du DPS (stat skill_show_average_damage_instead_of_dps définie)",
   "skills_no_dps_stat": "Aucune stat de DPS dans les ensembles évalués de cette compétence (compétence utilitaire/de soutien, ou mode d'affichage des dégâts moyens).",
   "skills_attacks_per_second": "Attaques/s : {value}",
   "skills_casts_per_second": "Incantations/s : {value}",

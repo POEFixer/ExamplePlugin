@@ -358,7 +358,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "skills_read_failed", "Read failed or address null" },
     { "skills_reset_timings", "Reset all timings" },
     { "skills_sampler_tip", "Tip: a macro-plugin spamming Whirling Slash + Twister can copy this Mode-Auto/Manual + EMA logic and use ema_ms as the inter-press delay. Auto attribution works for cooldown-bound skills (Twister); use [Calibrate] for non-cooldown skills (Whirling Slash) and replay a few hits to populate the EMA before relying on it." },
-    { "skills_shows_average", "This skill displays AVERAGE DAMAGE instead of DPS (stat 2062 set)" },
+    { "skills_shows_average", "This skill displays AVERAGE DAMAGE instead of DPS (stat skill_show_average_damage_instead_of_dps set)" },
     { "skills_stat_id_note", "StatId is the Stats.dat row index + 1 (0 = the game's \"no stat\" sentinel). Resolve names by dumping Stats.dat: row 689 = hundred_times_attacks_per_second -> runtime id 690, etc. Sets mirror the skill's GrantedEffectStatSets parts plus the merged character-context table (the big one)." },
     { "skills_stat_set", "Set {set} ({count} stats)" },
     { "skills_stat_sets", "Evaluated Stat Sets + DPS" },

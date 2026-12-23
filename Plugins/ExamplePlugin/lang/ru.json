@@ -393,7 +393,7 @@
   "skills_stat_sets_skill": "Умение",
   "skills_game_dps": "DPS по расчёту игры: {dps}",
   "skills_game_dps_source": "(характеристика 691, набор {set})",
-  "skills_shows_average": "Это умение показывает СРЕДНИЙ УРОН вместо DPS (задана характеристика 2062)",
+  "skills_shows_average": "Это умение показывает СРЕДНИЙ УРОН вместо DPS (задана характеристика skill_show_average_damage_instead_of_dps)",
   "skills_no_dps_stat": "В вычисленных наборах этого умения нет характеристики DPS (вспомогательное умение или режим показа среднего урона).",
   "skills_attacks_per_second": "Атак в секунду: {value}",
   "skills_casts_per_second": "Применений в секунду: {value}",

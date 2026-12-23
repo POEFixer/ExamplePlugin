@@ -287,18 +287,18 @@ inline void DrawInventoryPanel(
                 }
 
                 // Aggregated stats — only the known waystone/map header props, the
-                // map_*_final_from_map stats: runtime ids 8102..8106 on PoE2 1.0
-                // (8206..8210 before; they move with every patch, re-derive by Id).
+                // map_*_final_from_map stats: runtime ids 8103..8107 on PoE2 1.0.1
+                // (8102..8106 on 1.0; they move with every patch, re-derive by Id).
                 bool anyKnown = false;
                 for (const auto& kv : agg)
-                    if (kv.first >= 8102 && kv.first <= 8106) { anyKnown = true; break; }
+                    if (kv.first >= 8103 && kv.first <= 8107) { anyKnown = true; break; }
                 if (anyKnown && ImGui::TreeNode(I18n::TrId("inventory_aggregated_stats"))) {
                     for (const auto& kv : agg) {
-                        const char* lbl = (kv.first == 8102) ? I18n::Tr("stat_item_rarity")
-                                        : (kv.first == 8103) ? I18n::Tr("stat_pack_size")
-                                        : (kv.first == 8104) ? I18n::Tr("stat_monster_rarity")
-                                        : (kv.first == 8105) ? I18n::Tr("stat_monster_effectiveness")
-                                        : (kv.first == 8106) ? I18n::Tr("stat_waystone_drop_chance") : nullptr;
+                        const char* lbl = (kv.first == 8103) ? I18n::Tr("stat_item_rarity")
+                                        : (kv.first == 8104) ? I18n::Tr("stat_pack_size")
+                                        : (kv.first == 8105) ? I18n::Tr("stat_monster_rarity")
+                                        : (kv.first == 8106) ? I18n::Tr("stat_monster_effectiveness")
+                                        : (kv.first == 8107) ? I18n::Tr("stat_waystone_drop_chance") : nullptr;
                         if (lbl)
                             Show(I18n::TrF("inventory_stat_line", { { "stat", lbl },
                                                                     { "value", Num("%+d", kv.second) } }));

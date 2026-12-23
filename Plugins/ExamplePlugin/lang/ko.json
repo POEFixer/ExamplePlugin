@@ -393,7 +393,7 @@
   "skills_stat_sets_skill": "스킬",
   "skills_game_dps": "게임 계산 DPS: {dps}",
   "skills_game_dps_source": "(능력치 691, 세트 {set})",
-  "skills_shows_average": "이 스킬은 DPS 대신 평균 피해를 표시합니다 (능력치 2062 설정됨)",
+  "skills_shows_average": "이 스킬은 DPS 대신 평균 피해를 표시합니다 (능력치 skill_show_average_damage_instead_of_dps 설정됨)",
   "skills_no_dps_stat": "이 스킬의 평가된 세트에 DPS 능력치가 없습니다 (유틸리티/보조 스킬이거나 평균 피해 표시 모드).",
   "skills_attacks_per_second": "초당 공격 횟수: {value}",
   "skills_casts_per_second": "초당 시전 횟수: {value}",

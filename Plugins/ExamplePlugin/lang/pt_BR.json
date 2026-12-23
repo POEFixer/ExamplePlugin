@@ -393,7 +393,7 @@
   "skills_stat_sets_skill": "Habilidade",
   "skills_game_dps": "DPS calculado pelo jogo: {dps}",
   "skills_game_dps_source": "(atributo 691, conjunto {set})",
-  "skills_shows_average": "Esta habilidade exibe DANO MÉDIO em vez de DPS (atributo 2062 definido)",
+  "skills_shows_average": "Esta habilidade exibe DANO MÉDIO em vez de DPS (atributo skill_show_average_damage_instead_of_dps definido)",
   "skills_no_dps_stat": "Nenhum atributo de DPS nos conjuntos avaliados desta habilidade (habilidade utilitária ou de suporte, ou modo de exibição de dano médio).",
   "skills_attacks_per_second": "Ataques/s: {value}",
   "skills_casts_per_second": "Conjurações/s: {value}",

@@ -393,7 +393,7 @@
   "skills_stat_sets_skill": "技能",
   "skills_game_dps": "遊戲計算的 DPS：{dps}",
   "skills_game_dps_source": "（屬性 691，集 {set}）",
-  "skills_shows_average": "此技能顯示的是平均傷害而非 DPS（已設定屬性 2062）",
+  "skills_shows_average": "此技能顯示的是平均傷害而非 DPS（已設定屬性 skill_show_average_damage_instead_of_dps）",
   "skills_no_dps_stat": "此技能已評估的屬性集中沒有 DPS 屬性（功能型/輔助技能，或平均傷害顯示模式）。",
   "skills_attacks_per_second": "每秒攻擊次數：{value}",
   "skills_casts_per_second": "每秒施放次數：{value}",

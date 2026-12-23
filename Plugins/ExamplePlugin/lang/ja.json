@@ -393,7 +393,7 @@
   "skills_stat_sets_skill": "スキル",
   "skills_game_dps": "ゲーム算出のDPS: {dps}",
   "skills_game_dps_source": "(ステータス 691, セット {set})",
-  "skills_shows_average": "このスキルはDPSではなく平均ダメージを表示します (ステータス 2062 が設定されています)",
+  "skills_shows_average": "このスキルはDPSではなく平均ダメージを表示します (ステータス skill_show_average_damage_instead_of_dps が設定されています)",
   "skills_no_dps_stat": "このスキルの評価済みセットにDPSステータスがありません (ユーティリティ/サポートスキル、または平均ダメージ表示モード)。",
   "skills_attacks_per_second": "攻撃回数/秒: {value}",
   "skills_casts_per_second": "詠唱回数/秒: {value}",

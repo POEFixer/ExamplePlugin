@@ -424,8 +424,8 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
     // skill's CURRENT-CONTEXT set — always present, persists with panels
     // closed, and carries the DPS the in-game skills panel shows. Later sets
     // are per-part stat sets (summon/command skills — the minion damage lives
-    // there). The DPS family (PoE2 1.0 ids: 690 = attacks/s*100, 691 = DPS*100,
-    // 694 = casts/s*100, 1964/1965 = avg damage *100) is computed by the game
+    // there). The DPS family (PoE2 1.0.1 ids: 690 = attacks/s*100, 691 = DPS*100,
+    // 694 = casts/s*100, 1965/1966 = avg damage *100) is computed by the game
     // for contexts it displays; alt contexts (infusion tabs, weapon swap) are
     // evaluated transiently and may not be present.
     if (ImGui::CollapsingHeader(I18n::TrId("skills_stat_sets"))) {
@@ -461,13 +461,13 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
                     if (slot.set < 0) { slot.set = e.SetIndex; slot.value = e.Value; }
                 };
                 switch (e.StatId) {
-                    // PoE2 1.0 (11.12.2026) runtime ids, Stats.dat row + 1 by Id.
+                    // PoE2 1.0.1 (23.12.2026) runtime ids, Stats.dat row + 1 by Id.
                     case 690:  take(aps);      break;  // hundred_times_attacks_per_second
                     case 691:  take(dps);      break;  // hundred_times_damage_per_second
                     case 694:  take(cps);      break;  // hundred_times_casts_per_second
-                    case 1964: take(avg_hit);  break;  // hundred_times_average_damage_per_hit
-                    case 1965: take(avg_use);  break;  // hundred_times_average_damage_per_skill_use
-                    case 2062: take(show_avg); break;  // skill_show_average_damage_instead_of_dps
+                    case 1965: take(avg_hit);  break;  // hundred_times_average_damage_per_hit
+                    case 1966: take(avg_use);  break;  // hundred_times_average_damage_per_skill_use
+                    case 2063: take(show_avg); break;  // skill_show_average_damage_instead_of_dps
                     case 693:  take(cast_ms);  break;  // base_spell_cast_time_ms
                 }
             }

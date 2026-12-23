@@ -393,7 +393,7 @@
   "skills_stat_sets_skill": "สกิล",
   "skills_game_dps": "DPS ที่เกมคำนวณ: {dps}",
   "skills_game_dps_source": "(สถิติ 691, ชุด {set})",
-  "skills_shows_average": "สกิลนี้แสดงความเสียหายเฉลี่ยแทน DPS (มีการตั้งสถิติ 2062)",
+  "skills_shows_average": "สกิลนี้แสดงความเสียหายเฉลี่ยแทน DPS (มีการตั้งสถิติ skill_show_average_damage_instead_of_dps)",
   "skills_no_dps_stat": "ไม่มีสถิติ DPS ในชุดที่ประเมินแล้วของสกิลนี้ (สกิลเสริมหรือสกิลซัพพอร์ต หรือโหมดแสดงความเสียหายเฉลี่ย)",
   "skills_attacks_per_second": "การโจมตีต่อวินาที: {value}",
   "skills_casts_per_second": "การร่ายต่อวินาที: {value}",

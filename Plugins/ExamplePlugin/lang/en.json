@@ -393,7 +393,7 @@
   "skills_stat_sets_skill": "Skill",
   "skills_game_dps": "Game-computed DPS: {dps}",
   "skills_game_dps_source": "(stat 691, set {set})",
-  "skills_shows_average": "This skill displays AVERAGE DAMAGE instead of DPS (stat 2062 set)",
+  "skills_shows_average": "This skill displays AVERAGE DAMAGE instead of DPS (stat skill_show_average_damage_instead_of_dps set)",
   "skills_no_dps_stat": "No DPS stat in this skill's evaluated sets (utility/support skill, or average-damage display mode).",
   "skills_attacks_per_second": "Attacks/s: {value}",
   "skills_casts_per_second": "Casts/s: {value}",

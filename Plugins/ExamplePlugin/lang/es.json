@@ -393,7 +393,7 @@
   "skills_stat_sets_skill": "Habilidad",
   "skills_game_dps": "DPS calculado por el juego: {dps}",
   "skills_game_dps_source": "(estadística 691, conjunto {set})",
-  "skills_shows_average": "Esta habilidad muestra DAÑO MEDIO en lugar de DPS (estadística 2062 definida)",
+  "skills_shows_average": "Esta habilidad muestra DAÑO MEDIO en lugar de DPS (estadística skill_show_average_damage_instead_of_dps definida)",
   "skills_no_dps_stat": "No hay estadística de DPS en los conjuntos evaluados de esta habilidad (habilidad de utilidad/apoyo, o modo de visualización de daño medio).",
   "skills_attacks_per_second": "Ataques/s: {value}",
   "skills_casts_per_second": "Lanzamientos/s: {value}",

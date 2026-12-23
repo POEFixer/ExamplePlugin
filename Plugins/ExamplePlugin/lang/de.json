@@ -393,7 +393,7 @@
   "skills_stat_sets_skill": "Fertigkeit",
   "skills_game_dps": "Vom Spiel berechneter DPS: {dps}",
   "skills_game_dps_source": "(Stat 691, Set {set})",
-  "skills_shows_average": "Diese Fertigkeit zeigt DURCHSCHNITTSSCHADEN statt DPS an (Stat 2062 gesetzt)",
+  "skills_shows_average": "Diese Fertigkeit zeigt DURCHSCHNITTSSCHADEN statt DPS an (Stat skill_show_average_damage_instead_of_dps gesetzt)",
   "skills_no_dps_stat": "Kein DPS-Stat in den ausgewerteten Sets dieser Fertigkeit (Hilfs-/Unterstützungsfertigkeit oder Anzeigemodus für Durchschnittsschaden).",
   "skills_attacks_per_second": "Angriffe/s: {value}",
   "skills_casts_per_second": "Zauber/s: {value}",

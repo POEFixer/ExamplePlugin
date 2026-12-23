@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.8
+
+- Path of Exile 2 patch 1.0.1: the Skills page and the waystone totals on the Inventory page use the game's new stat ids.
+
 ## 1.0.7
 
 - Path of Exile 2 1.0: the Skills page names the game's 1.0 stat ids (DPS, attacks and casts per second, average damage, the "shows average damage" flag).
