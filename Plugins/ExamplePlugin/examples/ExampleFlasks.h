@@ -1,16 +1,7 @@
 #pragma once
-// ============================================================================
-// ExampleFlasks.h — v6 SDK
-// ============================================================================
-// Demonstrates the v6 Flasks service: ctx->Flasks exposes the utility belt
-// (Inventory[12]) as life/mana flasks (slots 0-1) and charms (slots 0-2),
-// each with charges, per-use cost, usable/active state, and a mod-count hint.
-// Mirrors the host's Debug "Flasks & Charms" tab using only the public SDK.
-//
-// Mods are not inlined on Flask/Charm — ModCount is a hint. The actual affix
-// list is read on demand via ctx->Inventory.ReadItemMods(EntityAddress), the
-// same per-entity mod reader used by the Inventory demo.
-// ============================================================================
+// The utility belt through ctx->Flasks: flasks (slots 0-1, life or mana) and charms (slots 0-2) in slot order,
+// with charges, cost per use, usable and active state. ModCount is only a number: the mods are read on demand
+// with ctx->Inventory.ReadItemMods(EntityAddress).
 
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "../../../POEFixer/imgui/imgui.h"
@@ -65,7 +56,6 @@ inline void DrawFlasksPanel(const PluginSDK::Context* ctx) {
                                            { "charms", Num("%d", ctx->Flasks.CharmSlotCount()) } }));
     ImGui::Spacing();
 
-    // ---- Flasks ----------------------------------------------------------
     ImGui::TextColored(cHead, "%s", I18n::Tr("flasks_title"));
     std::vector<PluginSDK::Flask> flasks = ctx->Flasks.AllFlasks();
     if (ImGui::BeginTable("##exFlasks", 9,
@@ -134,7 +124,6 @@ inline void DrawFlasksPanel(const PluginSDK::Context* ctx) {
 
     ImGui::Spacing();
 
-    // ---- Charms ----------------------------------------------------------
     ImGui::TextColored(cHead, "%s", I18n::Tr("charms_title"));
     std::vector<PluginSDK::Charm> charms = ctx->Flasks.AllCharms();
     if (ImGui::BeginTable("##exCharms", 6,

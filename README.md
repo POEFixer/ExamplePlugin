@@ -1,6 +1,6 @@
 # ExamplePlugin — POE2Fixer Plugin SDK Example
 
-Current version: 1.0.8
+Current version: 1.0.9
 
 Requires POE2Fixer 366 or newer.
 
@@ -8,31 +8,21 @@ A reference plugin demonstrating all features of the POE2Fixer Plugin SDK (v6). 
 
 ## What It Does
 
-ExamplePlugin provides interactive demo tabs that showcase every SDK capability. When enabled in POE2Fixer, it adds a settings panel with the following example tabs:
+ExamplePlugin draws an info window with one tab per part of the SDK. Its settings tab switches the tabs on and off; each tab is one header in `examples/`.
 
-### Buff Inspector
-Displays the player's active buffs in real-time. Shows buff name, remaining time, charges, flask slot, and effectiveness. Includes text filtering and color-coded progress bars for buff duration.
+- **Area & Vitals**: the current area, the map's modifiers with their Stats.dat Ids, the player's life, energy shield and mana, and the player's position on the screen (`Game`, `Render`).
+- **Buffs** (`ExampleBuffs.h`): the player's buffs with time left, charges, source and a progress bar, with a name filter and sorting by column.
+- **Entities** (`ExampleEntities.h`): every entity of the area, filtered by id, path or type; open one to see its components (life, render, position, targetable, animation, skills, buffs, monster mods). `EntityList` shows how to hold a list that is too expensive to copy on every frame.
+- **Inventories** (`ExampleInventory.h`): scans the inventories, draws an inventory's slots and lists its items with rarity, item level, mods, defences and stack size. `InventoryTab` shows when to ask for a reading and when to take it.
+- **Flasks & Charms** (`ExampleFlasks.h`): the belt's flasks and charms with charges, cost per use, state and mods.
+- **Skills & Timing** (`ExampleSkills.h`): the skill in each bar slot with the DPS the game computed, a live table of every active skill, an animation timing sampler, and a skill's evaluated stats.
+- **Prices** (`ExamplePrices.h`): the host's price database: load status, conversion rates, a lookup by name, and the value of the backpack by item identity.
+- **UI Explorer** (`ExampleUiExplorer.h`): walks the game's UI tree (`Ui.Read`, `Ui.GetChildren`, `Ui.ComputeScreenRect`) with element properties, a search by StringId and highlights over the game.
+- **Memory** (`ExampleMemory.h`): module base and size, the host's pattern addresses and a hex viewer, for what no other service covers.
+- **Components** (`ComponentReader.h`): the `Components` readers, enumerators and helpers on live entities, including items on the ground and ground effects.
+- **Render**, **Terrain**, **Events**, **Log**: world and map projection; walkable and height grids, tile locations and the area's generated rooms (filtered with the Radar's room pattern rule); event subscriptions with live counters; one button per log level.
 
-### Entity Explorer
-Lists all game entities (monsters, NPCs, chests, players, items) with their type, rarity, and nearby zone classification. Supports the entity watch mechanism — select any entity to inspect its full component data (Life, Render, Positioned, Targetable, Animated, Stats, Actor, Buffs) in a detailed tree view.
-
-### Inventory Inspector
-Accesses the ServerData debug interface to browse player inventories. Displays inventory slot grids with item details: base type, unique name, rarity, item level, mods (implicit, explicit, enchant, hellscape), identified/corrupted status, and stack sizes.
-
-### Memory Viewer
-Demonstrates direct game memory reading through the SDK. Includes a hex dump viewer at arbitrary addresses, typed `Read<T>` examples, pattern scan address resolution, and StdVector/StdList/StdMap container reading.
-
-### UI Explorer
-Navigates the game's full UI element tree. Shows element properties (position, size, flags, type, scale, StringId, text content), recursive parent chain, and child traversal. Includes search by StringId and visual highlighting of selected elements on screen.
-
-### Component Reader (SDK v6)
-Demonstrates the SDK v6 Component Reader API and UI Element API. Exercises all 22 component readers, 4 enumerators, and 10 convenience helpers directly from entity addresses without hardcoded offsets. Shows UI tree navigation using `GetUiChildren`, `ReadUiElement`, and `ComputeUiScreenRect`. Demonstrates helpers like `GetHealthPercent`, `IsAlive`, `GetPlayerName`, `GetItemRarity`, `IsItemIdentified`, `GetStackCount`.
-
-### Render, Terrain, Events, Log tabs
-Exercise the remaining service surface: WorldToScreen + map projection, walkable/height grid + TgtLocation enumeration, the area's generated rooms (`.arm` path, grid centre and distance, filtered with the Radar's room pattern rule), OnFrame/OnAreaChange/OnGameAttached/OnGameDetached event hooks with live counters, and Log.Debug/Info/Warn/Error fire buttons. The Area & Vitals tab lists the current map's area modifiers with their Stats.dat Ids.
-
-### SDK Coverage Summary
-The settings tab shows a `SDK Coverage: N/10 services responding` banner above the tab bar. Hover for per-service status (Game, Entities, Components, Inventory, Ui, Render, Terrain, Memory, Log, Events).
+The line above the tabs shows how many SDK services answer (`Examples::ComputeCoverage`); hover it for each service's state.
 
 ## Settings
 
@@ -139,6 +129,7 @@ This repository is the plugin folder from the POE2Fixer source tree (`Plugins/Ex
 
 - `POEFixer/plugin_sdk/` - the POE2Fixer Plugin SDK v6 headers (`PluginAbi.h`, `PluginSDK.h`)
 - `POEFixer/imgui/` - the Dear ImGui sources the DLL compiles against
+- `POEFixer/core/` - small self-contained helper headers used by the plugin
 - `tools/plugin_i18n/gen.py` - the translation tool: after editing `Plugins/ExamplePlugin/lang/en.json` run `python tools/plugin_i18n/gen.py Plugins/ExamplePlugin` (it rewrites the embedded English header); `--gate` checks every language file and the keys the sources use
 
 1. Install Visual Studio 2022 with the "Desktop development with C++" workload (MSVC v143, Windows 10/11 SDK).

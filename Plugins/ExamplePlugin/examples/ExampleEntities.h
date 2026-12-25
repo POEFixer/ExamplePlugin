@@ -1,28 +1,50 @@
 #pragma once
-// ============================================================================
-// ExampleEntities.h — v6 SDK
-// ============================================================================
-// Walks the snapshot's entity list with filtering. For each entity, lets the
-// user toggle a "watch" so the host can keep its component data hot, then
-// reads component data through ctx->Components.ReadXxx().
+// The entity list with filters, and the component data of an opened entity through ctx->Components.ReadXxx().
+// EntityList shows how to hold a list that is too expensive to copy on every frame.
 //
-// Row labels are texts of lang/en.json; a label that is an SDK field's member
-// name (ReservedFlat, IsFriendly, ...) stays as written in code (Text.h).
-// ============================================================================
+// Row labels are texts of lang/en.json; a label that is an SDK field's name (ReservedFlat, IsFriendly, ...)
+// stays as written in code (Text.h).
 
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "../../../POEFixer/imgui/imgui.h"
 #include "Text.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <cstdio>
 #include <limits>
-#include <sstream>
 #include <string>
+#include <vector>
 
 namespace Examples {
 
-// --- Per-component renderers (v6 PluginSDK:: types) -------------------------
+// Every entity of the area, for the Entities and Components tabs.
+//
+// Copy this pattern: GetSnapshot() without a type builds every entity with its strings, about 10 us
+// each. On a map with thousands of them that is several frames' time, and the host pauses a plugin
+// whose DrawUI stays that slow. So the per-frame snapshot of this plugin asks for one rare type
+// (EntityType::Player; the player, the area, the maps and the vitals are always in it), a plugin that
+// draws monsters asks for EntityType::Monster, and this full list is taken only while a tab that shows
+// it is drawn, at most every 250 ms, counted from the END of the last copy (a copy slower than its
+// interval cannot follow itself), and at once in another area. Component addresses read from it are up to
+// 250 ms old; the host answers a read of an entity that is gone with Valid == false.
+struct EntityList {
+    std::vector<PluginSDK::Entity> Entities;
+    uint64_t Revision = 0;   // counts the copies: what was derived from an older one is redone
+
+    void Refresh(const PluginSDK::Context* ctx, uint64_t areaChangeCounter) {
+        const auto now = std::chrono::steady_clock::now();
+        if (Revision != 0 && areaChangeCounter == m_area && now - m_takenAt < std::chrono::milliseconds(250)) return;
+        Entities = ctx->Game.GetSnapshot().Entities;
+        m_area = areaChangeCounter;
+        m_takenAt = std::chrono::steady_clock::now();
+        ++Revision;
+    }
+
+private:
+    uint64_t m_area = 0;
+    std::chrono::steady_clock::time_point m_takenAt{};
+};
 
 // label: a translated text (I18n::Tr) or an SDK name.
 inline void DrawAddressRow(const char* label, uintptr_t addr) {
@@ -34,7 +56,7 @@ inline void DrawAddressRow(const char* label, uintptr_t addr) {
     if (ImGui::IsItemHovered() && ImGui::IsItemClicked()) ImGui::SetClipboardText(buf);
 }
 
-// One "label | value" row of a two-column table; label as for DrawAddressRow.
+// The label cell of a "label | value" row; label as for DrawAddressRow.
 inline void DrawLabelCell(const char* label) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn(); ImGui::TextUnformatted(label);
@@ -161,19 +183,20 @@ inline void DrawActorComp(const PluginSDK::Actor& a,
     const std::string treeId =
         I18n::TrF("actor_skills", { { "count", Num("%zu", skills.size()) } }) + "###as" + std::to_string(entityId);
     if (!skills.empty() && ImGui::TreeNode(treeId.c_str())) {
-        for (const auto& skill : skills) {
-            if (ImGui::TreeNode(skill.Name.c_str())) {   // the game's skill name
+        for (size_t i = 0; i < skills.size(); ++i) {
+            const PluginSDK::ActiveSkill& skill = skills[i];
+            // The game's skill name is no unique id: a list can hold it twice.
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::TreeNode(skill.Name.c_str())) {
                 if (ImGui::BeginTable("SkillT", 2,
                     ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
                     SetupNameValueColumns();
 
-                    // Existing fields
                     DrawLabelCell(I18n::Tr("skill_use_stage"));   ImGui::Text("%d", skill.UseStage);
                     DrawLabelCell(I18n::Tr("skill_cast_type"));   ImGui::Text("%d", skill.CastType);
                     DrawLabelCell(I18n::Tr("skill_total_uses"));  ImGui::Text("%d", skill.TotalUses);
                     DrawLabelCell(I18n::Tr("skill_cooldown_ms")); ImGui::Text("%d", skill.TotalCooldownMs);
 
-                    // New cooldown fields
                     DrawLabelCell(I18n::Tr("skill_max_uses"));         ImGui::Text("%d", skill.MaxUses);
                     DrawLabelCell(I18n::Tr("skill_active_cooldowns")); ImGui::Text("%d", skill.TotalActiveCooldowns);
                     DrawLabelCell(I18n::Tr("skill_remaining_uses"));
@@ -189,7 +212,6 @@ inline void DrawActorComp(const PluginSDK::Actor& a,
                     ImGui::TextColored(skill.CanBeUsed ? ImVec4(0.3f,1,0.3f,1) : ImVec4(1,0.3f,0.3f,1),
                                        "%s", TrueFalse(skill.CanBeUsed));
 
-                    // Equipment subtree
                     DrawLabelCell(I18n::Tr("skill_gem_name_hash"));  ImGui::Text("0x%08X", skill.Equipment.GemNameHash);
                     DrawLabelCell(I18n::Tr("skill_inventory_slot")); ImGui::Text("%d", skill.Equipment.InventorySlot);
                     DrawLabelCell(I18n::Tr("skill_socket_index"));   ImGui::Text("%d", skill.Equipment.SocketIndex);
@@ -197,8 +219,7 @@ inline void DrawActorComp(const PluginSDK::Actor& a,
                     DrawLabelCell(I18n::Tr("skill_on_player_item")); ImGui::Text("%s", TrueFalse(skill.Equipment.CanBeOnPlayerItem));
                     DrawLabelCell(I18n::Tr("skill_unknown_flag"));   ImGui::Text("%d", skill.Equipment.UnknownFlag);
 
-                    // DAT pointers — click any row to copy to clipboard for Memory.Read use.
-                    // The labels name the DAT tables / SDK fields (SDK names).
+                    // A click copies the address, for Memory.Read. The labels name DAT tables and SDK fields.
                     DrawAddressRow("GrantedEffectsPerLevel",      skill.GrantedEffectsPerLevelAddr);
                     DrawAddressRow("ActiveSkillsDat",             skill.ActiveSkillsDatAddr);
                     DrawAddressRow("GrantedEffectStatSetsPerLvl", skill.GrantedEffectStatSetsPerLevelAddr);
@@ -208,6 +229,7 @@ inline void DrawActorComp(const PluginSDK::Actor& a,
                 }
                 ImGui::TreePop();
             }
+            ImGui::PopID();
         }
         ImGui::TreePop();
     }
@@ -217,8 +239,11 @@ inline void DrawBuffsComp(const std::vector<PluginSDK::Buff>& buffs, uint32_t en
     Show(I18n::TrF("buffs_effects_count", { { "count", Num("%zu", buffs.size()) } }));
     const std::string treeId = std::string(I18n::Tr("buffs_effects")) + "###bf" + std::to_string(entityId);
     if (!buffs.empty() && ImGui::TreeNode(treeId.c_str())) {
-        for (const auto& buff : buffs) {
-            if (ImGui::TreeNode(buff.Name.c_str())) {   // the game's buff id
+        for (size_t i = 0; i < buffs.size(); ++i) {
+            const PluginSDK::Buff& buff = buffs[i];
+            // The game's buff id is no unique id here: a stack of charges is several entries.
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::TreeNode(buff.Name.c_str())) {
                 if (ImGui::BeginTable("BuffT", 2,
                     ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
                     SetupNameValueColumns();
@@ -237,16 +262,14 @@ inline void DrawBuffsComp(const std::vector<PluginSDK::Buff>& buffs, uint32_t en
                 }
                 ImGui::TreePop();
             }
+            ImGui::PopID();
         }
         ImGui::TreePop();
     }
 }
 
-// ----------------------------------------------------------------------------
-// Type-name helpers: the SDK enum identifiers, exactly as PluginSDK.h spells them
-// (SDK names stay English and untranslated, and one spelling everywhere: the
-// entity rows and the type filter both use EntityTypeName)
-// ----------------------------------------------------------------------------
+// The SDK's enum identifiers as PluginSDK.h spells them, never translated. The entity rows and the type filter
+// both use EntityTypeName.
 
 inline constexpr int kEntityTypeCount = static_cast<int>(PluginSDK::EntityType::AzmeriWisp) + 1;
 
@@ -283,19 +306,17 @@ inline const char* NearbyZoneName(PluginSDK::NearbyZone z) {
     return "?";
 }
 
-// ----------------------------------------------------------------------------
-// Main entity panel — walks snapshot.Entities directly (no v5 Watch list)
-// ----------------------------------------------------------------------------
-
 inline void DrawEntitiesPanel(const PluginSDK::Context* ctx,
-                              const PluginSDK::Snapshot& snapshot) {
+                              const PluginSDK::Snapshot& snapshot, EntityList& list) {
     if (!ctx) return;
+    list.Refresh(ctx, snapshot.AreaChangeCounter);
+    const std::vector<PluginSDK::Entity>& entities = list.Entities;
 
-    Show(I18n::TrF("entities_total", { { "count", Num("%zu", snapshot.Entities.size()) } }));
+    Show(I18n::TrF("entities_total", { { "count", Num("%zu", entities.size()) } }));
 
     static char idFilter[32] = "";
     static char pathFilter[128] = "";
-    static int typeFilter = -1;
+    static int typeFilter = 0;   // an index of typeNames: 0 is "All"
     ImGui::InputText(I18n::TrId("entities_filter_id"), idFilter, sizeof(idFilter));
     ImGui::InputText(I18n::TrId("entities_filter_path"), pathFilter, sizeof(pathFilter));
 
@@ -309,7 +330,7 @@ inline void DrawEntitiesPanel(const PluginSDK::Context* ctx,
 
     constexpr int kMaxShown = 500;
     int shown = 0;
-    for (const auto& e : snapshot.Entities) {
+    for (const auto& e : entities) {
         std::string pathNarrow;
         pathNarrow.reserve(e.Path.size());
         for (wchar_t c : e.Path) pathNarrow += (c < 128) ? static_cast<char>(c) : '?';
@@ -335,7 +356,6 @@ inline void DrawEntitiesPanel(const PluginSDK::Context* ctx,
                  e.Id, pathNarrow.c_str(), e.Id);
 
         if (ImGui::TreeNode(nodeLabel)) {
-            // Entity properties
             if (ImGui::BeginTable("EntProps", 2,
                 ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
                 SetupNameValueColumns();
@@ -355,7 +375,6 @@ inline void DrawEntitiesPanel(const PluginSDK::Context* ctx,
                 ImGui::EndTable();
             }
 
-            // Component readers — only call if the component exists on the entity.
             // The component nodes carry the components' SDK names.
             const std::string compLabel =
                 std::string(I18n::Tr("entities_components")) + "###comp" + std::to_string(e.Id);
@@ -392,9 +411,8 @@ inline void DrawEntitiesPanel(const PluginSDK::Context* ctx,
                     DrawBuffsComp(ctx->Components.EnumerateBuffs(c.Buffs), e.Id);
                     ImGui::TreePop();
                 }
-                // Monster mods (ObjectMagicProperties) — present on monster
-                // entities; readable at spawn, before any related buff. Match on
-                // MonsterMod::Id (most stable), Metadata, or Hash16/Hash32.
+                // Monster mods (ObjectMagicProperties) are readable at spawn, before any related buff. Match on
+                // MonsterMod::Id (the most stable), Metadata, or Hash16 / Hash32.
                 if (c.HasOMP() && ImGui::TreeNode(I18n::TrId("entities_monster_mods"))) {
                     auto mmods = ctx->Components.EnumerateMonsterMods(c.OMP);
                     ImGui::Text("EnumerateMonsterMods: %zu", mmods.size());
@@ -415,7 +433,7 @@ inline void DrawEntitiesPanel(const PluginSDK::Context* ctx,
             ImGui::TreePop();
         }
     }
-    if (shown == 0 && !snapshot.Entities.empty()) {
+    if (shown == 0 && !entities.empty()) {
         ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "%s", I18n::Tr("entities_no_match"));
     }
 }

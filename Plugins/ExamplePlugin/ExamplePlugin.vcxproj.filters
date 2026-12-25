@@ -56,6 +56,7 @@
       <Filter>examples</Filter>
     </ClInclude>
     <ClInclude Include="lang_en.generated.h" />
+    <ClInclude Include="SettingsFile.h" />
     <ClInclude Include="..\..\POEFixer\plugin_sdk\PluginAbi.h">
       <Filter>api</Filter>
     </ClInclude>

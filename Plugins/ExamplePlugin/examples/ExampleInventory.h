@@ -1,12 +1,7 @@
 #pragma once
-// ============================================================================
-// ExampleInventory.h — v6 SDK
-// ============================================================================
-// Demonstrates the v6 Inventory service: scan, enumerate, read item mods.
-// Replaces the v5 "WatchInventory/GetWatchedInventoryData" demo with the
-// simpler v6 model where InventoryService::GetAll() / Get(id) returns
-// full inventory snapshots on demand.
-// ============================================================================
+// The Inventory service: scan, enumerate, read an item's mods and stats. InventoryTab shows when to read: Scan()
+// only asks the host for a reading, and GetAll() copies every inventory with all its items, so neither runs on
+// every frame.
 
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "../../../POEFixer/imgui/imgui.h"
@@ -15,23 +10,64 @@
 #include <cmath>
 #include <algorithm>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace Examples {
 
-inline void DrawInventoryPanel(
-    const PluginSDK::Context* ctx,
-    std::chrono::steady_clock::time_point& lastScan) {
+// What the tab keeps between frames: the last reading of every inventory.
+struct InventoryTab {
+    std::vector<PluginSDK::Inventory> Inventories;
+    // item address -> rarity. A listed item carries no rarity (nor item level, identified, corrupted:
+    // InventoryItem's fields are 0 there): it is read per item, once per reading of the inventories.
+    std::unordered_map<uintptr_t, int> Rarities;
 
-    if (!ctx) return;
-
-    auto now = std::chrono::steady_clock::now();
-    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastScan).count();
-    if (elapsed > 2000) {
-        ctx->Inventory.Scan(-1);
-        lastScan = now;
+    // Asks for a reading every 2 s and takes it one frame and at least 60 ms later: the host's worker
+    // makes it, and a GetAll() in the same call would return the one before.
+    void Refresh(const PluginSDK::Context* ctx, uint64_t areaChangeCounter) {
+        const auto now = std::chrono::steady_clock::now();
+        if (areaChangeCounter != m_area) {   // item addresses of the area left behind
+            m_area = areaChangeCounter;
+            Inventories.clear();
+            Rarities.clear();
+            m_scanned = m_pending = false;
+        }
+        if (!m_scanned || now - m_scannedAt > std::chrono::milliseconds(2000)) {
+            ctx->Inventory.Scan(-1);   // every inventory
+            m_scannedAt = now;
+            m_scanned = m_pending = true;
+        } else if (m_pending && now - m_scannedAt >= std::chrono::milliseconds(60)) {
+            Inventories = ctx->Inventory.GetAll();
+            Rarities.clear();
+            m_pending = false;
+        }
+        m_rarityReads = 0;
     }
 
-    std::vector<PluginSDK::Inventory> inventories = ctx->Inventory.GetAll();
+    // The item's rarity, read from the game at most 64 times a frame; -1 while it is not read yet.
+    int Rarity(const PluginSDK::Context* ctx, uintptr_t item) {
+        if (const auto it = Rarities.find(item); it != Rarities.end()) return it->second;
+        if (m_rarityReads >= 64) return -1;
+        ++m_rarityReads;
+        return Rarities.emplace(item, ctx->Inventory.ReadItemRarity(item)).first->second;
+    }
+
+private:
+    uint64_t m_area = 0;
+    bool m_scanned = false;
+    bool m_pending = false;   // a reading was asked for and not taken yet
+    std::chrono::steady_clock::time_point m_scannedAt{};
+    int m_rarityReads = 0;    // in this frame
+};
+
+inline void DrawInventoryPanel(
+    const PluginSDK::Context* ctx,
+    const PluginSDK::Snapshot& snapshot,
+    InventoryTab& tab) {
+
+    if (!ctx) return;
+    tab.Refresh(ctx, snapshot.AreaChangeCounter);
+    const std::vector<PluginSDK::Inventory>& inventories = tab.Inventories;
 
     Show(I18n::TrF("inventory_count", { { "count", Num("%d", static_cast<int>(inventories.size())) } }));
 
@@ -107,34 +143,27 @@ inline void DrawInventoryPanel(
         ImGui::EndTable();
     }
 
-    // --- Visual slot grid -------------------------------------------------
     if (inv.TotalBoxesX > 0 && inv.TotalBoxesY > 0 && ImGui::TreeNode(I18n::TrId("inventory_slots"))) {
-        // Defensive bound: TotalBoxesX/Y originate from a live game-memory read and
-        // can momentarily be garbage during an area transition (the inventory
-        // object is mid-free/relocate). NEVER size an allocation off raw memory
-        // dimensions without bounding them first — an unbounded
-        // std::vector(TotalBoxesX*TotalBoxesY) on garbage dims throws std::bad_alloc
-        // mid-ImGui-render, which the host's SEH guard catches but cannot use to
-        // restore the shared ImGui context → the host crashes a frame later.
-        // Special stash tabs (currency/gems/sockets/essence) are genuinely wide —
-        // up to ~250 a side / ~1.3k slots — so bound generously (matching the host
-        // scan) rather than at 64: reject only the absurd mid-transition garbage
-        // reads (millions/billions a side) while still rendering real wide tabs.
+        // TotalBoxesX / Y come from live game memory and can be garbage during an area change (billions a side). Never
+        // size an allocation by such a number unbounded: std::vector would throw std::bad_alloc in the middle of an
+        // ImGui window, and the host, which catches it, cannot restore the shared ImGui context and crashes a frame
+        // later. Real special stash tabs reach about 250 a side and 1,300 slots, hence the wide bound (the host's
+        // own).
         const long long exTotalSlots =
             static_cast<long long>(inv.TotalBoxesX) * inv.TotalBoxesY;
         if (inv.TotalBoxesX <= 1024 && inv.TotalBoxesY <= 1024 && exTotalSlots <= 65536) {
             std::vector<uint8_t> occupied(
                 static_cast<size_t>(inv.TotalBoxesX) * inv.TotalBoxesY, 0);
+            // The same care with an item's cells: hosts before desktop 426 publish them as they
+            // stand in memory, so loop over the part inside the grid, never over Width and Height.
             for (const auto& it : inv.Items) {
-                for (int yy = 0; yy < it.Height; ++yy)
-                    for (int xx = 0; xx < it.Width; ++xx) {
-                        int gx = it.SlotX + xx;
-                        int gy = it.SlotY + yy;
-                        if (gx >= 0 && gx < inv.TotalBoxesX
-                            && gy >= 0 && gy < inv.TotalBoxesY) {
-                            occupied[static_cast<size_t>(gy) * inv.TotalBoxesX + gx] = 1;
-                        }
-                    }
+                const long long x0 = it.SlotX > 0 ? it.SlotX : 0;
+                const long long y0 = it.SlotY > 0 ? it.SlotY : 0;
+                const long long xEnd = static_cast<long long>(it.SlotX) + it.Width;
+                const long long yEnd = static_cast<long long>(it.SlotY) + it.Height;
+                for (long long gy = y0; gy < yEnd && gy < inv.TotalBoxesY; ++gy)
+                    for (long long gx = x0; gx < xEnd && gx < inv.TotalBoxesX; ++gx)
+                        occupied[static_cast<size_t>(gy) * inv.TotalBoxesX + static_cast<size_t>(gx)] = 1;
             }
 
             float cellSize = 18.0f;
@@ -163,7 +192,6 @@ inline void DrawInventoryPanel(
         ImGui::TreePop();
     }
 
-    // --- Items list with mods --------------------------------------------
     if (!inv.Items.empty() && ImGui::TreeNode(I18n::TrId("inventory_items"))) {
         ImVec4 rarityColors[] = {
             ImVec4(0.8f, 0.8f, 0.8f, 1.0f),
@@ -180,7 +208,7 @@ inline void DrawInventoryPanel(
             if (mods.empty()) return;
             if (ImGui::TreeNode(treeLabel)) {
                 for (const auto& mod : mods) {
-                    // Affix-type tag + display name (additive — raw line follows).
+                    // The affix type and the affix name, in front of the raw stat line.
                     const char* genTag = (mod.GenerationType == 1) ? I18n::Tr("mods_tag_prefix")
                                        : (mod.GenerationType == 2) ? I18n::Tr("mods_tag_suffix")
                                        : (mod.GenerationType == 3) ? I18n::Tr("mods_tag_implicit") : "";
@@ -202,7 +230,7 @@ inline void DrawInventoryPanel(
                         ImGui::Text("%s", mod.Name.c_str());
                     if (ImGui::IsItemHovered() && ImGui::IsItemClicked())
                         ImGui::SetClipboardText(mod.Name.c_str());
-                    // In-game-style line via the host .csd formatter.
+                    // The line as the game words it, "" when it has none.
                     float v0 = std::isnan(mod.Value0) ? 0.0f : mod.Value0;
                     float v1 = std::isnan(mod.Value1) ? 0.0f : mod.Value1;
                     std::string ig = ctx->Inventory.FormatStat(mod.StatKey, v0, v1);
@@ -215,7 +243,7 @@ inline void DrawInventoryPanel(
 
         for (size_t i = 0; i < inv.Items.size(); i++) {
             const auto& item = inv.Items[i];
-            int ri = (item.Rarity < 0) ? 0 : (item.Rarity > 3 ? 3 : item.Rarity);
+            const int ri = std::clamp(tab.Rarity(ctx, item.Address), 0, 3);
 
             std::string label = !item.UniqueName.empty()
                 ? item.UniqueName
@@ -228,6 +256,7 @@ inline void DrawInventoryPanel(
             ImGui::PopStyleColor();
 
             if (open) {
+                const PluginSDK::ItemMods mods = ctx->Inventory.ReadItemMods(item.Address);
                 if (ImGui::BeginTable("ItemT", 2,
                     ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
                     ImGui::TableSetupColumn(I18n::TrId("common_name"), ImGuiTableColumnFlags_WidthFixed, 0.0f);
@@ -241,14 +270,19 @@ inline void DrawInventoryPanel(
                     labelCell(I18n::Tr("inventory_slot"));
                     ImGui::Text("(%d, %d) %dx%d", item.SlotX, item.SlotY, item.Width, item.Height);
 
-                    labelCell(I18n::Tr("common_rarity"));   ImGui::Text("%s", rarityNames[ri]);
+                    if (mods.Valid) {   // the item itself: its listing carries 0 for these
+                        labelCell(I18n::Tr("common_rarity"));
+                        ImGui::Text("%s", rarityNames[std::clamp(mods.Rarity, 0, 3)]);
+                        labelCell("ItemLevel");    ImGui::Text("%d", mods.ItemLevel);
+                        labelCell("IsIdentified"); ImGui::Text("%s", TrueFalse(mods.IsIdentified));
+                        labelCell("IsCorrupted");  ImGui::Text("%s", TrueFalse(mods.IsCorrupted));
+                    }
                     labelCell(I18n::Tr("inventory_stack")); ImGui::Text("%d", item.StackCount);
                     labelCell(I18n::Tr("common_path"));     ImGui::TextWrapped("%s", item.Path.c_str());
 
                     ImGui::EndTable();
                 }
 
-                PluginSDK::ItemMods mods = ctx->Inventory.ReadItemMods(item.Address);
                 if (mods.Valid) {
                     renderMods(I18n::TrId("mods_implicit_mods"), mods.ImplicitMods);
                     renderMods(I18n::TrId("mods_explicit_mods"), mods.ExplicitMods);
@@ -265,8 +299,8 @@ inline void DrawInventoryPanel(
                     ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "%s", I18n::Tr("common_mods_unavailable"));
                 }
 
-                // Item base defensive stats. Energy Shield is the in-game
-                // (computed) value: round((baseES + flat131) * (1 + %132/100)).
+                // Item base defensive stats. The Energy Shield is the one the game shows:
+                // round((base + local_energy_shield) * (1 + local_energy_shield_+% / 100)).
                 PluginSDK::ItemBaseStats bs = ctx->Inventory.ReadItemBaseStats(item.Address);
                 auto agg = ctx->Inventory.ReadItemAggregatedStats(item.Address);
                 int flatES = 0, pctES = 0;
@@ -286,9 +320,8 @@ inline void DrawInventoryPanel(
                     ImGui::TreePop();
                 }
 
-                // Aggregated stats — only the known waystone/map header props, the
-                // map_*_final_from_map stats: runtime ids 8103..8107 on PoE2 1.0.1
-                // (8102..8106 on 1.0; they move with every patch, re-derive by Id).
+                // Of the aggregated stats only the waystone's header properties, map_*_final_from_map. These runtime ids
+                // (Stats.dat row + 1) move with game patches: re-derive them by Stats.dat Id.
                 bool anyKnown = false;
                 for (const auto& kv : agg)
                     if (kv.first >= 8103 && kv.first <= 8107) { anyKnown = true; break; }

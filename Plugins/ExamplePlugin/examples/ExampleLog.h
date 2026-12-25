@@ -1,5 +1,4 @@
-// Plugins/ExamplePlugin/examples/ExampleLog.h
-// Demonstrates every LogService method.
+// Every LogService method.
 
 #pragma once
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"

@@ -1,8 +1,9 @@
-// Plugins/ExamplePlugin/examples/ExampleTerrain.h
-// Demonstrates every TerrainService method.
+// Every TerrainService method.
 
 #pragma once
 #include <cmath>
+#include <string>
+#include <vector>
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "../../../POEFixer/imgui/imgui.h"
 #include "SdkStatus.h"
@@ -58,28 +59,29 @@ inline void DrawTerrainPanel(const PluginSDK::Context* ctx,
     }
 
     if (ImGui::CollapsingHeader(I18n::TrId("terrain_tgt_locations"))) {
-        int count = 0;
-        struct Ctx { int* count; int firstTen; std::vector<std::string>* names; };
-        std::vector<std::string> names;
-        Ctx c{&count, 10, &names};
-        ctx->Terrain.EnumerateTgtLocations(
-            [&c](const PluginSDK::TgtLocation& loc) -> bool {
-                ++(*c.count);
-                if ((int)c.names->size() < c.firstTen) c.names->push_back(loc.Path);
+        // The list belongs to the area's terrain, thousands of tiles that do not change: it is walked once
+        // per terrain, not on every frame. The area counter moves first; the new terrain follows with
+        // another grid buffer.
+        static struct { uint64_t area = 0; const void* grid = nullptr; int count = 0; std::vector<std::string> names; } tgt;
+        const void* grid = ctx->Terrain.GetWalkableGrid().Data();
+        if (tgt.count == 0 || tgt.area != snap.AreaChangeCounter || tgt.grid != grid) {
+            tgt = { snap.AreaChangeCounter, grid, 0, {} };
+            ctx->Terrain.EnumerateTgtLocations([](const PluginSDK::TgtLocation& loc) -> bool {
+                if (++tgt.count <= 10) tgt.names.push_back(loc.Path);
                 return true;
             });
-        Show(I18n::TrF("terrain_tgt_total", { { "count", Num("%d", count) } }));
-        for (const auto& n : names) {
+        }
+        Show(I18n::TrF("terrain_tgt_total", { { "count", Num("%d", tgt.count) } }));
+        for (const auto& n : tgt.names) {
             ImGui::BulletText("%s", n.c_str());
         }
-        if (count == 0) StatusBadge(StatusLevel::Warn, I18n::Tr("terrain_no_tgt"));
+        if (tgt.count == 0) StatusBadge(StatusLevel::Warn, I18n::Tr("terrain_no_tgt"));
         else StatusBadge(StatusLevel::Ok, I18n::Tr("terrain_tgt_working"));
     }
 
-    // The area's generated rooms (.arm), as the host Radar matches its room
-    // targets. The copy is refreshed only when GetAreaRoomsRevision() changes
-    // (it is 0 while the list is not ready), so an open panel does not copy
-    // every room each frame.
+    // The area's generated rooms (.arm), as the host's Radar matches its room targets. The copy is refreshed only
+    // when GetAreaRoomsRevision() changes (0 while the list is not ready), so an open panel does not copy every
+    // room each frame.
     if (ImGui::CollapsingHeader(I18n::TrId("terrain_area_rooms"))) {
         static PluginSDK::AreaRooms rooms;
         if (!rooms.Supported || ctx->Terrain.GetAreaRoomsRevision() != rooms.Revision)

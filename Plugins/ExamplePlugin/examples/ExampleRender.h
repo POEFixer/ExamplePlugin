@@ -1,5 +1,4 @@
-// Plugins/ExamplePlugin/examples/ExampleRender.h
-// Demonstrates every RenderService method.
+// Every RenderService method.
 
 #pragma once
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
@@ -51,6 +50,9 @@ inline void DrawRenderPanel(const PluginSDK::Context* ctx,
         }
     }
 
+    // The third argument of both map projections is a height RELATIVE to the player: the map is centred
+    // on the player. For another entity pass entity.TerrainHeight - snap.Player.TerrainHeight; the
+    // player's own point has height 0. (An absolute height shifts every point.)
     if (ImGui::CollapsingHeader("GridToLargeMap")) {
         if (!snap.LargeMap.IsVisible) {
             StatusBadge(StatusLevel::Warn, I18n::Tr("render_open_large_map"));
@@ -58,7 +60,7 @@ inline void DrawRenderPanel(const PluginSDK::Context* ctx,
             float sx = 0, sy = 0;
             bool ok = ctx->Render.GridToLargeMap(
                 snap.Player.GridPositionX, snap.Player.GridPositionY,
-                snap.Player.TerrainHeight, sx, sy);
+                0.0f, sx, sy);
             if (ok) {
                 Show(I18n::TrF("render_grid_to_large_map", { { "x", Num("%.1f", snap.Player.GridPositionX) },
                                                              { "y", Num("%.1f", snap.Player.GridPositionY) },
@@ -79,7 +81,7 @@ inline void DrawRenderPanel(const PluginSDK::Context* ctx,
             float sx = 0, sy = 0;
             bool ok = ctx->Render.GridToMiniMap(
                 snap.Player.GridPositionX, snap.Player.GridPositionY,
-                snap.Player.TerrainHeight, sx, sy);
+                0.0f, sx, sy);
             if (ok) {
                 Show(I18n::TrF("render_grid_to_mini_map", { { "x", Num("%.1f", snap.Player.GridPositionX) },
                                                             { "y", Num("%.1f", snap.Player.GridPositionY) },

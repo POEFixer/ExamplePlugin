@@ -1,26 +1,10 @@
-// ============================================================================
-// ExampleSkills — Skill Bar Live View + Animation Timing Sampler + DAT Inspector
-// ============================================================================
-// Five blocks demonstrating the v6 SDK Active Skill surface:
-//   0. Bar Slots→DPS  — the headline use case: for each visible skill-bar slot,
-//                       resolve the skill via IsOnSkillBar/SkillSlotIndex and
-//                       read its game-computed DPS to overlay on that icon.
-//   1. Live View      — full per-frame table of every active skill
-//   2. Timing Sampler — empirically measures animation duration by sampling
-//                       Actor.AnimationId transitions, invalidates on buff
-//                       changes. The recommended pattern for combat-macro
-//                       plugins.
-//   3. DAT Inspector  — hex-dumps the leading bytes of the ActiveSkillDetails
-//                       object via Memory.Read so authors can reverse new fields
-//                       without touching the SDK.
-//   4. Stat Sets/DPS  — EnumerateSkillStats: the game's evaluated per-skill
-//                       stat containers ({stat_id, value} pairs, stat_id =
-//                       Stats.dat row + 1) + how to read the DPS family
-//                       (690 aps*100 / 691 dps*100 / 694 cps*100 on PoE2 1.0
-//                       — VIRTUAL stats, present only where the game evaluated
-//                       them). Stat ids move with every game patch: re-derive
-//                       them from Stats.dat by Id (691/692/695 before 1.0).
-// ============================================================================
+// The player's active skills, in five blocks:
+//   0. Bar slots -> DPS: which skill sits in each slot of the skill bar, with the DPS the game computed for it.
+//   1. Live view: every active skill, each frame.
+//   2. Timing sampler: measures how long a skill's animation takes from Actor.AnimationId, and starts again when
+//      a speed buff changes. The way for a plugin that must know how long a skill takes.
+//   3. DAT inspector: the first bytes of a skill's details object (Memory.Read), to find new fields.
+//   4. Stat sets: the stats the game evaluated for a skill (EnumerateSkillStats), and its DPS among them.
 #pragma once
 
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
@@ -38,29 +22,28 @@
 namespace Examples {
 
 struct SkillTiming {
-    int      anim_id_during_use = -1;
     float    last_measured_ms = 0.0f;
     float    ema_ms = 0.0f;
     int      samples = 0;
     enum class Mode { None, Auto, Manual } mode = Mode::None;
-    int32_t  last_cooldown_seen = 0; // for auto attribution (delta detect)
+    int32_t  last_cooldown_seen = 0;    // TotalActiveCooldowns of the previous frame
+    double   cooldown_rose_ms = 0.0;    // when that count last rose: the skill was used then (Auto)
 };
 
 struct SkillsTabState {
-    std::unordered_map<std::string, SkillTiming> timings;  // keyed by skill.Name
-    std::string  manual_calibrating_skill;                 // empty if no Calibrate primed
-    int          last_anim_id = 0;                          // previous frame's Actor.AnimationId
+    std::unordered_map<std::string, SkillTiming> timings;  // keyed by SkillKeys()
+    std::string  manual_calibrating_skill;                 // the key of the skill to calibrate; empty if none
     bool         last_anim_was_action = false;              // not Idle/Run/Death/TakeHit
     double       transition_t_ms = 0.0;                     // when current action animation began
+    bool         action_start_seen = false;                 // ... false: the sampler was opened in mid-action
+    double       sampler_drawn_ms = 0.0;                    // the sampler's last frame
     uint64_t     buffs_fingerprint = 0;
     uint64_t     prev_buffs_fingerprint = 0;
     int          dat_inspect_skill_index = -1;              // for DAT Inspector
     int          stat_sets_skill_index = -1;                // for Stat Sets / DPS block
 
-    // Generic Idle→non-Idle→Idle cycle tracker (latches the most recent
-    // non-Idle duration; shown next to "Current Anim:" once the cycle ends).
-    // Independent from the per-skill `timings` map above — those use Calibrate
-    // / cooldown-delta attribution, while this one is a raw single-shot timer.
+    // The single-shot timer of the animation line: from Idle to the next Idle, whatever the animation. It has
+    // nothing to do with `timings`, which belong to a skill.
     int         auto_prev_anim_id      = -1;
     std::string auto_prev_anim_name;        // name of the animation observed last frame (for attribution)
     bool        auto_measuring         = false;
@@ -74,9 +57,8 @@ inline double NowMs() {
     return std::chrono::duration<double, std::milli>(clock::now().time_since_epoch()).count();
 }
 
-// Whitelist of buff name fragments that affect skill animation timing.
-// Extend freely — the fingerprint just needs to flip when a relevant buff
-// comes/goes/changes charge count.
+// Name fragments of the buffs that change animation speed. Extend freely: the fingerprint only has to change
+// when such a buff comes, goes or changes its charges.
 inline bool IsSpeedBuff(std::string_view name) {
     static const char* kFragments[] = {
         "attack_speed", "cast_speed", "frenzy", "onslaught",
@@ -90,7 +72,7 @@ inline bool IsSpeedBuff(std::string_view name) {
 }
 
 inline uint64_t HashBuffsFingerprint(const std::vector<PluginSDK::Buff>& buffs) {
-    // FNV-1a over (name + charges) of speed-affecting buffs only.
+    // FNV-1a over the name and charges of the speed buffs only.
     uint64_t h = 0xcbf29ce484222325ull;
     auto mix = [&](const void* data, size_t len) {
         const uint8_t* p = static_cast<const uint8_t*>(data);
@@ -108,9 +90,8 @@ inline uint64_t HashBuffsFingerprint(const std::vector<PluginSDK::Buff>& buffs) 
     return h;
 }
 
-// "Action" animations indicate the player is mid-skill. Idle/Run/Death/TakeHit
-// are explicitly NOT actions. The Animation enum is large (~1000+ entries),
-// so we use a small denylist instead of a whitelist.
+// The player is in the middle of a skill. The Animation enum has over a thousand entries, so the few that are
+// no action are listed instead.
 inline bool IsActionAnimation(int anim_id) {
     switch (anim_id) {
         case 0x0:  // Idle
@@ -121,6 +102,19 @@ inline bool IsActionAnimation(int anim_id) {
         default:
             return true;
     }
+}
+
+// One key per skill that stays the same from frame to frame. The name alone is none: a skill and its
+// command, or one gem socketed twice, share it. On the bar the slot tells them apart, off the bar the
+// order among equal names.
+inline std::vector<std::string> SkillKeys(const std::vector<PluginSDK::ActiveSkill>& skills) {
+    std::vector<std::string> keys;
+    keys.reserve(skills.size());
+    std::unordered_map<std::string_view, int> seen;
+    for (const auto& s : skills)
+        keys.push_back(s.IsOnSkillBar ? s.Name + "#" + std::to_string(s.SkillSlotIndex)
+                                      : s.Name + "~" + std::to_string(seen[s.Name]++));
+    return keys;
 }
 
 inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
@@ -136,7 +130,7 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
                       ? ctx->Components.EnumerateBuffs(snapshot.Player.Components.Buffs)
                       : std::vector<PluginSDK::Buff>{};
 
-    // Update buffs fingerprint, invalidate timings on change.
+    // Timings measured under other speed buffs do not count any more.
     state.prev_buffs_fingerprint = state.buffs_fingerprint;
     state.buffs_fingerprint = HashBuffsFingerprint(buffs);
     if (state.buffs_fingerprint != state.prev_buffs_fingerprint) {
@@ -147,12 +141,8 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
         }
     }
 
-    // --- Block 0: Skill Bar Slots -> DPS (headline use case) -------------
-    // Each visible bar slot i is answered by the UNIQUE skill with
-    // IsOnSkillBar && SkillSlotIndex == i (host-decoded from the skill's packed
-    // id — see SkillBarDecode.h). This is exactly what a DPS-over-the-bar overlay
-    // needs: walk slots 0..N, resolve the skill, read its game-computed DPS
-    // (stat 691 on PoE2 1.0, EnumerateSkillStats) and draw it over that icon.
+    // Block 0. The skill in bar slot i is the only one with IsOnSkillBar && SkillSlotIndex == i. A DPS overlay on
+    // the bar does the same and draws over the slot's icon.
     if (ImGui::CollapsingHeader(I18n::TrId("skills_bar_dps"), ImGuiTreeNodeFlags_DefaultOpen)) {
         int maxSlot = -1;
         for (const auto& s : skills)
@@ -181,8 +171,7 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
                 }
                 ImGui::TableNextColumn(); ImGui::Text("%s", found->Name.c_str());
 
-                // Same-frame: `skills` was enumerated this frame, so
-                // SkillDetailsAddr is fresh. Pull the game-computed DPS.
+                // SkillDetailsAddr is good for this frame only: `skills` was enumerated in it.
                 int dps100 = -1;
                 for (const auto& e : ctx->Components.EnumerateSkillStats(found->SkillDetailsAddr)) {
                     if (e.StatId == 691) { dps100 = e.Value; break; }  // hundred_times_damage_per_second
@@ -195,7 +184,7 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
         }
     }
 
-    // --- Block 1: Live View ----------------------------------------------
+    // Block 1.
     if (ImGui::CollapsingHeader(I18n::TrId("skills_live_view"), ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::BeginTable("LiveSkillT", 8,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
@@ -234,7 +223,7 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
         }
     }
 
-    // --- Block 2: Animation Timing Sampler -------------------------------
+    // Block 2.
     if (ImGui::CollapsingHeader(I18n::TrId("skills_timing_sampler"), ImGuiTreeNodeFlags_DefaultOpen)) {
         Show(I18n::TrF("skills_buffs_fingerprint",
                        { { "value", Num("0x%016llX", (unsigned long long)state.buffs_fingerprint) } }));
@@ -244,35 +233,50 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
                                         ? I18n::Tr("skills_fingerprint_stable")
                                         : I18n::Tr("skills_fingerprint_changed") } }));
 
-        // Detect animation transitions.
-        const bool is_action = IsActionAnimation(actor.AnimationId);
-        const bool was_action = state.last_anim_was_action;
+        const std::vector<std::string> keys = SkillKeys(skills);
         const double now_ms = NowMs();
+        // Not drawn for a while (the header closed, another tab): what happened meanwhile was not seen.
+        // The counts and the animation of this frame are the new starting point.
+        const bool resumed = now_ms - state.sampler_drawn_ms > 250.0;
+        state.sampler_drawn_ms = now_ms;
+
+        // A skill's cooldown starts when the skill is used, at the start of its animation or close to it.
+        for (size_t i = 0; i < skills.size(); ++i) {
+            const auto [it, added] = state.timings.try_emplace(keys[i]);
+            SkillTiming& t = it->second;
+            if (!added && !resumed && skills[i].TotalActiveCooldowns > t.last_cooldown_seen)
+                t.cooldown_rose_ms = now_ms;
+            t.last_cooldown_seen = skills[i].TotalActiveCooldowns;
+        }
+
+        const bool is_action = IsActionAnimation(actor.AnimationId);
+        const bool was_action = resumed ? is_action : state.last_anim_was_action;
+        state.last_anim_was_action = is_action;
+        if (resumed) {
+            state.action_start_seen = false;
+            state.auto_prev_anim_id = -1;
+            state.auto_measuring = false;
+        }
 
         if (!was_action && is_action) {
-            // Start of an action.
             state.transition_t_ms = now_ms;
-        } else if (was_action && !is_action) {
-            // End of an action — attribute to a skill if possible.
+            state.action_start_seen = true;
+        } else if (was_action && !is_action && state.action_start_seen) {
+            state.action_start_seen = false;
             const float dt = static_cast<float>(now_ms - state.transition_t_ms);
 
-            // 1. Manual calibration always wins if armed.
+            // 1. An armed manual calibration always wins.
             std::string attributed = state.manual_calibrating_skill;
-            SkillTiming::Mode used_mode = SkillTiming::Mode::None;
-            if (!attributed.empty()) {
-                used_mode = SkillTiming::Mode::Manual;
-                state.manual_calibrating_skill.clear();
-            } else {
-                // 2. Auto: skill whose total_active_cooldowns just incremented.
-                for (const auto& s : skills) {
-                    if (s.MaxUses <= 0) continue;
-                    auto it = state.timings.find(s.Name);
-                    int prev = (it != state.timings.end()) ? it->second.last_cooldown_seen : s.TotalActiveCooldowns;
-                    if (s.TotalActiveCooldowns > prev) {
-                        attributed = s.Name;
-                        used_mode = SkillTiming::Mode::Auto;
-                        break;
-                    }
+            SkillTiming::Mode used_mode = SkillTiming::Mode::Manual;
+            state.manual_calibrating_skill.clear();
+            if (attributed.empty()) {
+                // 2. Auto: the skill whose active cooldowns rose during this action (100 ms of grace: the
+                //    count and the animation are read one after the other).
+                used_mode = SkillTiming::Mode::Auto;
+                for (size_t i = 0; i < skills.size() && attributed.empty(); ++i) {
+                    if (skills[i].MaxUses > 0 &&
+                        state.timings[keys[i]].cooldown_rose_ms >= state.transition_t_ms - 100.0)
+                        attributed = keys[i];
                 }
             }
 
@@ -282,21 +286,11 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
                 t.ema_ms = (t.samples == 0) ? dt : (0.7f * t.ema_ms + 0.3f * dt);
                 t.samples += 1;
                 t.mode = used_mode;
-                t.anim_id_during_use = state.last_anim_id;
             }
         }
 
-        // Update each skill's "last_cooldown_seen" so next-frame delta detection works.
-        for (const auto& s : skills) {
-            auto& t = state.timings[s.Name];
-            t.last_cooldown_seen = s.TotalActiveCooldowns;
-        }
-
-        // Idle→non-Idle→Idle auto-timer (Idle id == 0). Latches duration AND
-        // name on return to Idle. The previous-frame name is shadowed in
-        // `auto_prev_anim_name` because `actor.AnimationName` at the moment
-        // we detect the transition already refers to "Idle" — by then the
-        // animation we wanted to attribute is gone from the live snapshot.
+        // From Idle (id 0) to the next Idle. The name comes from the frame before: once the end is seen,
+        // actor.AnimationName already says "Idle".
         {
             const int curId = actor.AnimationId;
             if (state.auto_prev_anim_id == -1) {
@@ -338,10 +332,11 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
             ImGui::TableSetupColumn(I18n::TrId("skills_col_ema_ms"));
             ImGui::TableSetupColumn(I18n::TrId("skills_col_action"));
             ImGui::TableHeadersRow();
-            for (const auto& s : skills) {
+            for (size_t i = 0; i < skills.size(); ++i) {
+                const PluginSDK::ActiveSkill& s = skills[i];
                 ImGui::TableNextRow();
-                ImGui::PushID(s.Name.c_str());
-                auto it = state.timings.find(s.Name);
+                ImGui::PushID(static_cast<int>(i));
+                auto it = state.timings.find(keys[i]);
                 ImGui::TableNextColumn(); ImGui::Text("%s", s.Name.c_str());
                 ImGui::TableNextColumn();
                 if (it == state.timings.end() || it->second.mode == SkillTiming::Mode::None) {
@@ -354,11 +349,11 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
                 ImGui::TableNextColumn(); ImGui::Text("%.0f", it != state.timings.end() ? it->second.last_measured_ms : 0.0f);
                 ImGui::TableNextColumn(); ImGui::Text("%.0f", it != state.timings.end() ? it->second.ema_ms : 0.0f);
                 ImGui::TableNextColumn();
-                if (!s.Name.empty() && state.manual_calibrating_skill == s.Name) {
+                if (!s.Name.empty() && state.manual_calibrating_skill == keys[i]) {
                     if (ImGui::SmallButton(I18n::TrId("skills_calibrate_cancel"))) state.manual_calibrating_skill.clear();
                 } else {
                     if (ImGui::SmallButton(I18n::TrId("skills_calibrate"))) {
-                        if (!s.Name.empty()) state.manual_calibrating_skill = s.Name;
+                        if (!s.Name.empty()) state.manual_calibrating_skill = keys[i];
                     }
                 }
                 ImGui::PopID();
@@ -374,7 +369,7 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
         ImGui::TextWrapped("%s", I18n::Tr("skills_sampler_tip"));
     }
 
-    // --- Block 3: DAT Pointer Inspector ----------------------------------
+    // Block 3.
     if (ImGui::CollapsingHeader(I18n::TrId("skills_dat_inspector"))) {
         if (skills.empty()) {
             ImGui::TextDisabled("%s", I18n::Tr("skills_no_active"));
@@ -387,9 +382,11 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
             if (ImGui::BeginCombo(I18n::TrId("skills_dat_skill"), current)) {
                 for (int i = 0; i < (int)skills.size(); ++i) {
                     bool selected = (i == state.dat_inspect_skill_index);
+                    ImGui::PushID(i);   // two skills can share a name
                     if (ImGui::Selectable(skills[i].Name.c_str(), selected)) {
                         state.dat_inspect_skill_index = i;
                     }
+                    ImGui::PopID();
                     if (selected) ImGui::SetItemDefaultFocus();
                 }
                 ImGui::EndCombo();
@@ -417,17 +414,11 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
         }
     }
 
-    // --- Block 4: Evaluated Stat Sets + DPS -------------------------------
-    // EnumerateSkillStats returns the game's own evaluated stat containers for
-    // one skill: sorted {stat_id, value} pairs grouped by SetIndex. stat_id is
-    // the Stats.dat ROW INDEX + 1 (the engine's runtime stat key). Set 0 is the
-    // skill's CURRENT-CONTEXT set — always present, persists with panels
-    // closed, and carries the DPS the in-game skills panel shows. Later sets
-    // are per-part stat sets (summon/command skills — the minion damage lives
-    // there). The DPS family (PoE2 1.0.1 ids: 690 = attacks/s*100, 691 = DPS*100,
-    // 694 = casts/s*100, 1965/1966 = avg damage *100) is computed by the game
-    // for contexts it displays; alt contexts (infusion tabs, weapon swap) are
-    // evaluated transiently and may not be present.
+    // Block 4. EnumerateSkillStats gives {SetIndex, StatId, Value}; StatId is the Stats.dat row + 1. Set 0 is the
+    // skill's current context: always there, also with the panels closed, and it holds the DPS the game's skills
+    // panel shows. Later sets belong to parts of the skill (a summon's or a command's minion damage). The game
+    // computes the DPS stats only for contexts it displays: those of an infusion tab or the other weapon set may
+    // be missing.
     if (ImGui::CollapsingHeader(I18n::TrId("skills_stat_sets"))) {
         if (skills.empty()) {
             ImGui::TextDisabled("%s", I18n::Tr("skills_no_active"));
@@ -440,28 +431,27 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
             if (ImGui::BeginCombo(I18n::TrId("skills_stat_sets_skill"), current)) {
                 for (int i = 0; i < (int)skills.size(); ++i) {
                     bool selected = (i == state.stat_sets_skill_index);
+                    ImGui::PushID(i);
                     if (ImGui::Selectable(skills[i].Name.c_str(), selected)) {
                         state.stat_sets_skill_index = i;
                     }
+                    ImGui::PopID();
                     if (selected) ImGui::SetItemDefaultFocus();
                 }
                 ImGui::EndCombo();
             }
 
             const auto& sel = skills[state.stat_sets_skill_index];
-            // SkillDetailsAddr is same-frame fresh: `skills` was enumerated above.
             auto stats = ctx->Components.EnumerateSkillStats(sel.SkillDetailsAddr);
 
-            // Derived DPS summary — scan every set for the DPS-family runtime ids.
-            // A stat can appear in several sets (multi-part skills); take the
-            // first occurrence, which is the game's primary evaluation.
+            // A stat can appear in several sets (a skill of several parts): the first is the game's primary evaluation.
             struct { int set = -1; int value = 0; } dps, aps, cps, avg_hit, avg_use, show_avg, cast_ms;
             for (const auto& e : stats) {
                 auto take = [&](decltype(dps)& slot) {
                     if (slot.set < 0) { slot.set = e.SetIndex; slot.value = e.Value; }
                 };
                 switch (e.StatId) {
-                    // PoE2 1.0.1 (23.12.2026) runtime ids, Stats.dat row + 1 by Id.
+                    // Runtime ids of PoE2 1.0.1 (2026-12-23): a patch moves them, re-derive them by Stats.dat Id.
                     case 690:  take(aps);      break;  // hundred_times_attacks_per_second
                     case 691:  take(dps);      break;  // hundred_times_damage_per_second
                     case 694:  take(cps);      break;  // hundred_times_casts_per_second
@@ -539,9 +529,6 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
             }
         }
     }
-
-    state.last_anim_id = actor.AnimationId;
-    state.last_anim_was_action = IsActionAnimation(actor.AnimationId);
 }
 
 }  // namespace Examples

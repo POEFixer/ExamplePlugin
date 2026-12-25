@@ -1,14 +1,11 @@
 #pragma once
-// ============================================================================
-// ExampleMemory.h — v6 SDK
-// ============================================================================
-// Demonstrates the v6 MemoryService: base address, module size, pattern
-// scanning, raw memory read, and the new RAII string/wstring read paths.
-// ============================================================================
+// MemoryService: base address, module size, the host's pattern addresses, and raw reads (a hex viewer). The
+// string and vector readers are only listed ("MemoryService API").
 
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "../../../POEFixer/imgui/imgui.h"
 #include "Text.h"
+#include <algorithm>
 #include <vector>
 #include <cstdio>
 
@@ -25,7 +22,6 @@ inline void DrawMemoryPanel(const PluginSDK::Context* ctx) {
                                            { "kb", Num("%llu", static_cast<unsigned long long>(modSize / 1024)) } }));
     Show(I18n::TrF("memory_pid", { { "pid", Num("%u", ctx->Game.GetProcessId()) } }));
 
-    // --- PE Header Verification ---
     if (base != 0) {
         uint16_t dosSignature = 0;
         ctx->Memory.Read(base, &dosSignature, sizeof(dosSignature));
@@ -102,22 +98,25 @@ inline void DrawMemoryPanel(const PluginSDK::Context* ctx) {
             snprintf(addrInput, sizeof(addrInput), "%llX",
                      static_cast<unsigned long long>(base));
         }
-        ImGui::SliderInt(I18n::TrId("memory_bytes"), &viewSize, 16, 512);
+        // Ctrl+click turns a slider into a text field: without AlwaysClamp it takes any number. A size
+        // that a user or the game can choose is bounded before it sizes a buffer.
+        ImGui::SliderInt(I18n::TrId("memory_bytes"), &viewSize, 16, 512, "%d", ImGuiSliderFlags_AlwaysClamp);
+        const int bytes = std::clamp(viewSize, 16, 512);
 
         if (viewAddr != 0) {
-            std::vector<uint8_t> data(viewSize);
-            if (ctx->Memory.Read(viewAddr, data.data(), viewSize)) {
-                for (int i = 0; i < viewSize; i += 16) {
+            std::vector<uint8_t> data(static_cast<size_t>(bytes));
+            if (ctx->Memory.Read(viewAddr, data.data(), data.size())) {
+                for (int i = 0; i < bytes; i += 16) {
                     ImGui::Text("%llX: ", static_cast<unsigned long long>(viewAddr + i));
                     ImGui::SameLine();
-                    for (int j = 0; j < 16 && (i + j) < viewSize; j++) {
+                    for (int j = 0; j < 16 && (i + j) < bytes; j++) {
                         if (j == 8) { ImGui::SameLine(); ImGui::TextDisabled("|"); }
                         ImGui::SameLine();
                         ImGui::Text("%02X", data[i + j]);
                     }
                     ImGui::SameLine(0.0f, ImGui::GetFontSize());   // gaps scale with the font, never pixels
                     char ascii[17] = {};
-                    for (int j = 0; j < 16 && (i + j) < viewSize; j++) {
+                    for (int j = 0; j < 16 && (i + j) < bytes; j++) {
                         uint8_t c = data[i + j];
                         ascii[j] = (c >= 32 && c < 127) ? static_cast<char>(c) : '.';
                     }

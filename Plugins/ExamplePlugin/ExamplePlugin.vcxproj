@@ -108,6 +108,7 @@
     <ClInclude Include="examples\SdkStatus.h" />
     <ClInclude Include="examples\Text.h" />
     <ClInclude Include="lang_en.generated.h" />
+    <ClInclude Include="SettingsFile.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

@@ -1,23 +1,19 @@
 #pragma once
-// ============================================================================
-// ExampleUiExplorer.h — v6 SDK
-// ============================================================================
-// Navigates the game's UI element tree using ctx->Ui.* services. No raw
-// offsets — the v6 UiService::Read returns a populated UiElement struct
-// already containing parent, child count, position, size, scale, flags,
-// visibility, string-id address, etc.
-// ============================================================================
+// Walks the game's UI tree through ctx->Ui: Read() returns a whole UiElement (parent, child count, position,
+// size, scale, flags, visibility), so no offset is needed.
 
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "../../../POEFixer/imgui/imgui.h"
 #include "Text.h"
-#include <deque>
-#include <sstream>
-#include <iomanip>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
+#include <deque>
+#include <iomanip>
+#include <sstream>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace Examples {
@@ -32,21 +28,24 @@ public:
         m_Ctx = ctx;
         m_Highlights.clear();
 
-        if (m_CurrentAddress == 0) {
-            uintptr_t gameUi = ctx->Ui.GetGameUiRoot();
-            if (gameUi != 0) {
-                m_CurrentAddress = gameUi;
-                m_History.clear();
-                RefreshElement();
-            }
+        // The game builds another UI tree at a login and at a switch between mouse and controller. Every
+        // address kept from the old one is freed memory then; a read of it can still look valid, so the
+        // root is compared, not only the read.
+        const uintptr_t gameUi = ctx->Ui.GetGameUiRoot();
+        RefreshElement();
+        if ((gameUi != 0 && gameUi != m_GameUiRoot) || !m_Current.Valid) {
+            m_GameUiRoot = gameUi;
+            StopSearch();
+            m_SearchResults.clear();
+            m_Searched = false;
+            GoTo(gameUi);
+            m_History.clear();
         }
 
         if (m_CurrentAddress == 0) {
             ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.5f, 1.0f), "%s", I18n::Tr("uiexp_no_game_ui"));
             return;
         }
-
-        RefreshElement();
 
         DrawBreadcrumbs();
         ImGui::Spacing();
@@ -77,52 +76,36 @@ public:
         }
         ImGui::Spacing();
 
-        // Navigation buttons
-        PluginSDK::UiElement currentElem = ctx->Ui.Read(m_CurrentAddress);
-        bool hasParent = (currentElem.ParentAddress != 0);
-        bool hasSelectedChild = (m_CurrentChildIndex >= 0 &&
-            m_CurrentChildIndex < static_cast<int>(m_ChildAddresses.size()));
-
-        if (!hasParent) ImGui::BeginDisabled();
-        if (ImGui::Button(I18n::TrId("uiexp_parent"))) NavigateTo(currentElem.ParentAddress);
-        if (!hasParent) ImGui::EndDisabled();
+        ImGui::BeginDisabled(m_Current.ParentAddress == 0);
+        if (ImGui::Button(I18n::TrId("uiexp_parent"))) NavigateTo(m_Current.ParentAddress);
+        ImGui::EndDisabled();
 
         ImGui::SameLine();
-        if (!hasSelectedChild) ImGui::BeginDisabled();
-        if (ImGui::Button(I18n::TrId("uiexp_child"))) NavigateTo(m_ChildAddresses[m_CurrentChildIndex]);
-        if (!hasSelectedChild) ImGui::EndDisabled();
+        const bool canEnterChild = HasSelectedChild();
+        ImGui::BeginDisabled(!canEnterChild);
+        if (ImGui::Button(I18n::TrId("uiexp_child")) && canEnterChild) NavigateTo(m_ChildAddresses[m_CurrentChildIndex]);
+        ImGui::EndDisabled();
 
         ImGui::SameLine();
-        if (m_History.empty()) ImGui::BeginDisabled();
-        if (ImGui::Button(I18n::TrId("uiexp_back"))) {
-            if (!m_History.empty()) {
-                uintptr_t prevAddr = m_History.back().Address;
-                m_History.pop_back();
-                m_CurrentAddress = prevAddr;
-                m_CurrentChildIndex = -1;
-                RefreshElement();
-            }
+        const bool canGoBack = !m_History.empty();
+        ImGui::BeginDisabled(!canGoBack);
+        if (ImGui::Button(I18n::TrId("uiexp_back")) && canGoBack) {
+            const uintptr_t previous = m_History.back().Address;
+            m_History.pop_back();
+            GoTo(previous);
         }
-        if (m_History.empty()) ImGui::EndDisabled();
+        ImGui::EndDisabled();
 
         ImGui::SameLine();
-        if (ImGui::Button(I18n::TrId("uiexp_root"))) {
-            uintptr_t gameUi = ctx->Ui.GetGameUiRoot();
-            if (gameUi != 0) {
-                m_History.clear();
-                m_CurrentAddress = gameUi;
-                m_CurrentChildIndex = -1;
-                RefreshElement();
-            }
+        if (ImGui::Button(I18n::TrId("uiexp_root")) && gameUi != 0) {
+            m_History.clear();
+            GoTo(gameUi);
         }
         ImGui::SameLine();
         if (ImGui::Button("UiRoot")) {   // the SDK's GetUiRoot (an SDK name)
-            uintptr_t ui = ctx->Ui.GetUiRoot();
-            if (ui != 0) {
+            if (const uintptr_t ui = ctx->Ui.GetUiRoot()) {
                 m_History.clear();
-                m_CurrentAddress = ui;
-                m_CurrentChildIndex = -1;
-                RefreshElement();
+                GoTo(ui);
             }
         }
         ImGui::SameLine();
@@ -142,7 +125,8 @@ public:
             DrawElementPropertiesFor(m_CurrentAddress);
         }
 
-        if (hasSelectedChild) {
+        // Asked again here: a button above may have moved to an element without that child.
+        if (HasSelectedChild()) {
             ImGui::Spacing();
             if (ImGui::CollapsingHeader(I18n::TrId("uiexp_selected_child"))) {
                 ImGui::Indent();
@@ -152,11 +136,10 @@ public:
         }
     }
 
-    // Draws the highlights Draw() recorded this frame over the game, then forgets
-    // them. Call it AFTER the window that holds the explorer has ended: that window
-    // is an informational window (PluginInfoWindow.h), which the host may draw out
-    // of the game in another ImGui context, where a foreground draw list would show
-    // nothing. After the window the plugin is back in the game overlay's context.
+    // Draws the highlights Draw() recorded this frame over the game, then forgets them. Call it AFTER the window
+    // that holds the explorer has ended: the host may draw that window out of the game in another ImGui context
+    // (PluginInfoWindow.h), where a foreground draw list would show nothing. After the window the plugin is back
+    // in the game overlay's context.
     void DrawHighlights() {
         if (m_Ctx) {
             ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -181,10 +164,8 @@ public:
     }
 
 private:
-    // Sanity-check an address before treating it as a UI element. The bridge
-    // already filters obviously bad pointers (kernel range, < 0x10000), but
-    // we also reject addresses that don't produce a valid UiElement to avoid
-    // navigating into corrupted memory after a parent-pointer scribble.
+    // The host refuses obviously bad pointers. An address without a valid UiElement is refused here too: a parent
+    // pointer the game just changed must not lead into foreign memory.
     bool IsNavigable(uintptr_t addr) const {
         if (addr == 0 || addr < 0x10000ull) return false;
         if (addr > 0x00007FFFFFFFFFFFull) return false;  // kernel space
@@ -209,6 +190,11 @@ private:
                 if (m_History.size() > 32) m_History.pop_front();
             }
         }
+        GoTo(addr);
+    }
+
+    // Shows another element (0: none), no child of it selected.
+    void GoTo(uintptr_t addr) {
         m_CurrentAddress = addr;
         m_CurrentChildIndex = -1;
         RefreshElement();
@@ -216,12 +202,17 @@ private:
 
     void RefreshElement() {
         m_ChildAddresses.clear();
+        m_Current = {};
         if (m_CurrentAddress == 0 || !m_Ctx) return;
+        m_Current = m_Ctx->Ui.Read(m_CurrentAddress);
         m_ChildAddresses = m_Ctx->Ui.GetChildren(m_CurrentAddress);
     }
 
-    // Records a highlight of a game UI element; DrawHighlights() draws it over the
-    // game once the window has ended (see there).
+    bool HasSelectedChild() const {
+        return m_CurrentChildIndex >= 0 && m_CurrentChildIndex < static_cast<int>(m_ChildAddresses.size());
+    }
+
+    // Recorded only: DrawHighlights() draws it.
     void DrawHighlighter(uintptr_t addr, ImU32 color, const std::string& label = "") {
         m_Highlights.push_back({ addr, color, label });
     }
@@ -249,9 +240,7 @@ private:
                 uintptr_t targetAddr = entry.Address;
                 while (m_History.size() > static_cast<size_t>(i))
                     m_History.pop_back();
-                m_CurrentAddress = targetAddr;
-                m_CurrentChildIndex = -1;
-                RefreshElement();
+                GoTo(targetAddr);
                 ImGui::PopID();
                 return;
             }
@@ -278,30 +267,26 @@ private:
             m_SearchBuffer, sizeof(m_SearchBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
 
         ImGui::SameLine();
-        if (ImGui::Button(I18n::TrId("uiexp_search")) || searchTriggered) {
-            if (std::strlen(m_SearchBuffer) > 0) {
-                m_SearchResults.clear();
-                std::string query(m_SearchBuffer);
-                std::transform(query.begin(), query.end(), query.begin(),
-                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-                uintptr_t searchRoot = m_Ctx->Ui.GetGameUiRoot();
-                if (searchRoot != 0) {
-                    SearchTree(searchRoot, query, 0, 15);
-                }
-            }
-        }
+        ImGui::BeginDisabled(Searching());
+        searchTriggered |= ImGui::Button(I18n::TrId("uiexp_search"));
+        ImGui::EndDisabled();
+        if (searchTriggered && m_SearchBuffer[0] != '\0') StartSearch(m_SearchBuffer);
 
         ImGui::SameLine();
         if (ImGui::Button(I18n::TrId("uiexp_clear"))) {
             m_SearchBuffer[0] = '\0';
+            StopSearch();
             m_SearchResults.clear();
+            m_Searched = false;
+        }
+
+        AdvanceSearch();
+        if (m_Searched) {   // the count grows while the search goes on
+            ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.2f, 1.0f), "%s",
+                I18n::TrF("uiexp_found", { { "count", Num("%d", static_cast<int>(m_SearchResults.size())) } }).c_str());
         }
 
         if (!m_SearchResults.empty()) {
-            ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.2f, 1.0f), "%s",
-                I18n::TrF("uiexp_found", { { "count", Num("%d", static_cast<int>(m_SearchResults.size())) } }).c_str());
-
             float listHeight = (std::min)(120.0f,
                 static_cast<float>(m_SearchResults.size()) * 20.0f + 4.0f);
             if (ImGui::BeginListBox("##SearchResults", ImVec2(-1, listHeight))) {
@@ -318,27 +303,52 @@ private:
         }
     }
 
-    void SearchTree(uintptr_t addr, const std::string& query, int depth, int maxDepth) {
-        if (depth > maxDepth || addr == 0 || m_SearchResults.size() >= 100) return;
-        // Filter clearly-bogus addresses (kernel range, low pointers) before
-        // trusting the bridge to RPM through them.
-        if (addr < 0x10000ull || addr > 0x00007FFFFFFFFFFFull) return;
+    // The search walks the whole UI tree, tens of thousands of elements with several reads of the game's memory
+    // each: too much for one frame. It goes on from frame to frame within a budget, breadth first (the shallowest
+    // matches come first), and ends at kMaxResults matches or kMaxElements elements.
+    static constexpr size_t kMaxResults = 100;
+    static constexpr size_t kMaxElements = 50000;
+    static constexpr int kElementsPerFrame = 1000;
+    static constexpr std::chrono::milliseconds kSearchBudget{ 4 };
 
-        std::string stringId = m_Ctx->Ui.GetStringId(addr);
-        if (!stringId.empty()) {
-            std::string lower = stringId;
-            std::transform(lower.begin(), lower.end(), lower.begin(),
-                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (lower.find(query) != std::string::npos) {
+    static std::string Lower(std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    }
+
+    bool Searching() const { return m_SearchNext < m_SearchQueue.size(); }
+
+    void StartSearch(const char* text) {
+        StopSearch();
+        m_SearchResults.clear();
+        m_Searched = true;
+        m_SearchQuery = Lower(text);
+        if (m_GameUiRoot != 0) m_SearchQueue.push_back(m_GameUiRoot);
+    }
+
+    void StopSearch() {
+        m_SearchQueue.clear();
+        m_SearchSeen.clear();
+        m_SearchNext = 0;
+    }
+
+    void AdvanceSearch() {
+        const auto end = std::chrono::steady_clock::now() + kSearchBudget;
+        for (int walked = 0; Searching() && walked < kElementsPerFrame; ++walked) {
+            if (walked > 0 && std::chrono::steady_clock::now() >= end) return;   // on the next frame
+            if (m_SearchResults.size() >= kMaxResults || m_SearchSeen.size() >= kMaxElements) break;
+            const uintptr_t addr = m_SearchQueue[m_SearchNext++];
+            // Clearly bogus addresses (low pointers, kernel range) are not walked, and none twice: a
+            // tree read while the game changes it can lead back into itself.
+            if (addr < 0x10000ull || addr > 0x00007FFFFFFFFFFFull || !m_SearchSeen.insert(addr).second) continue;
+            const std::string stringId = m_Ctx->Ui.GetStringId(addr);
+            if (!stringId.empty() && Lower(stringId).find(m_SearchQuery) != std::string::npos)
                 m_SearchResults.emplace_back(addr, stringId);
-            }
+            for (uintptr_t child : m_Ctx->Ui.GetChildren(addr)) m_SearchQueue.push_back(child);
         }
-
-        auto kids = m_Ctx->Ui.GetChildren(addr);
-        for (uintptr_t childAddr : kids) {
-            if (m_SearchResults.size() >= 100) break;
-            SearchTree(childAddr, query, depth + 1, maxDepth);
-        }
+        const bool done = !Searching() || m_SearchResults.size() >= kMaxResults || m_SearchSeen.size() >= kMaxElements;
+        if (done) StopSearch();
     }
 
     void DrawChildrenList() {
@@ -452,7 +462,6 @@ private:
             ImGui::TableSetupColumn(I18n::TrId("uiexp_property"), ImGuiTableColumnFlags_WidthFixed, 0.0f);
             ImGui::TableSetupColumn(I18n::TrId("common_value"), ImGuiTableColumnFlags_WidthStretch);
 
-            // Address
             labelCell(I18n::Tr("common_address"));
             ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.6f, 1.0f), "0x%llX",
                                static_cast<unsigned long long>(addr));
@@ -462,7 +471,6 @@ private:
                 ImGui::SetClipboardText(buf);
             }
 
-            // Parent
             labelCell(I18n::Tr("uiexp_parent"));
             if (elem.ParentAddress != 0)
                 ImGui::TextColored(ImVec4(0.6f, 0.8f, 1.0f, 1.0f), "0x%llX",
@@ -470,12 +478,10 @@ private:
             else
                 ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "%s", I18n::Tr("uiexp_is_root"));
 
-            // Visible
             bool vis = elem.IsVisible;
             labelCell(I18n::Tr("uiexp_visible_local"));
             ImGui::TextColored(vis ? ImVec4(0.3f,1,0.3f,1) : ImVec4(1,0.3f,0.3f,1), "%s", TrueFalse(vis));
 
-            // Children
             labelCell(I18n::Tr("uiexp_children"));
             ImGui::Text("%d", elem.ChildCount);
 
@@ -519,7 +525,7 @@ private:
             ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "0x%04X (%u)",
                                elem.ElementType, elem.ElementType);
 
-            // Text from UI element (if any): the game's own text.
+            // The element's own text, if any: the game's.
             std::string text = m_Ctx->Ui.GetText(addr);
             if (!text.empty()) {
                 labelCell(I18n::Tr("uiexp_text"));
@@ -557,7 +563,9 @@ private:
     }
 
     const PluginSDK::Context* m_Ctx = nullptr;
+    uintptr_t m_GameUiRoot = 0;         // the tree every address below belongs to
     uintptr_t m_CurrentAddress = 0;
+    PluginSDK::UiElement m_Current;     // read with m_ChildAddresses (RefreshElement)
     int m_CurrentChildIndex = -1;
 
     struct BreadcrumbEntry {
@@ -568,6 +576,11 @@ private:
     std::vector<uintptr_t> m_ChildAddresses;
 
     char m_SearchBuffer[128] = {};
+    bool m_Searched = false;                    // a search was started: its count is shown
+    std::string m_SearchQuery;                  // lower case
+    std::vector<uintptr_t> m_SearchQueue;       // elements to walk, from m_SearchNext on; empty: no search
+    size_t m_SearchNext = 0;
+    std::unordered_set<uintptr_t> m_SearchSeen;
     std::vector<std::pair<uintptr_t, std::string>> m_SearchResults;
 
     struct Highlight {

@@ -1,9 +1,9 @@
-// Plugins/ExamplePlugin/examples/SdkStatus.h
-// Shared helpers for SDK-coverage status badges + Coverage Summary banner.
+// The SDK coverage: one badge per service, and the summary line above the tab bar.
 
 #pragma once
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "../../../POEFixer/imgui/imgui.h"
+#include "../../../POEFixer/imgui/IconsFontAwesome6.h"
 #include "Text.h"
 #include <string>
 
@@ -11,13 +11,15 @@ namespace Examples {
 
 enum class StatusLevel { Ok, Warn, Fail };
 
+// The host's font carries the Font Awesome icons in every language; a Unicode symbol such as the
+// warning sign is in none of the fonts it loads and would show as "?".
 inline void StatusBadge(StatusLevel level, const char* label) {
     ImVec4 color{0.7f, 0.7f, 0.7f, 1};
     const char* glyph = "?";
     switch (level) {
-        case StatusLevel::Ok:   color = {0.2f, 0.9f, 0.2f, 1}; glyph = "\xE2\x9C\x93"; break;  // ✓
-        case StatusLevel::Warn: color = {0.9f, 0.7f, 0.2f, 1}; glyph = "\xE2\x9A\xA0"; break;  // ⚠
-        case StatusLevel::Fail: color = {0.9f, 0.2f, 0.2f, 1}; glyph = "\xE2\x9C\x97"; break;  // ✗
+        case StatusLevel::Ok:   color = {0.2f, 0.9f, 0.2f, 1}; glyph = ICON_FA_CHECK; break;
+        case StatusLevel::Warn: color = {0.9f, 0.7f, 0.2f, 1}; glyph = ICON_FA_TRIANGLE_EXCLAMATION; break;
+        case StatusLevel::Fail: color = {0.9f, 0.2f, 0.2f, 1}; glyph = ICON_FA_XMARK; break;
     }
     ImGui::TextColored(color, "%s %s", glyph, label);
 }
@@ -30,7 +32,6 @@ struct ServiceStatus {
     std::string Detail;
 };
 
-// Computed per-frame; passed to the Coverage Summary banner above the tab bar.
 inline std::vector<ServiceStatus> ComputeCoverage(
         const PluginSDK::Context* ctx,
         const PluginSDK::Snapshot& snap)
@@ -42,64 +43,55 @@ inline std::vector<ServiceStatus> ComputeCoverage(
 
     const bool inGame = snap.State == PluginSDK::GameState::InGame;
 
-    // Game
     if (snap.IsAttached && snap.GameWindow != nullptr && snap.ScreenWidth > 0)
         add("Game", StatusLevel::Ok);
     else
         add("Game", StatusLevel::Warn, I18n::Tr("coverage_not_attached"));
 
-    // Entities
     add("Entities",
         (inGame && snap.Player.IsValid)
             ? StatusLevel::Ok
             : StatusLevel::Warn,
         inGame ? std::string{} : I18n::Tr("coverage_enter_game"));
 
-    // Components
     add("Components",
         (inGame && snap.Player.Components.HasLife())
             ? StatusLevel::Ok
             : StatusLevel::Warn,
         inGame ? std::string{} : I18n::Tr("coverage_enter_game"));
 
-    // Inventory
     if (!ctx) { add("Inventory", StatusLevel::Fail, I18n::Tr("coverage_abi_missing")); }
     else add("Inventory", inGame ? StatusLevel::Ok : StatusLevel::Warn);
 
-    // Ui
     add("Ui",
         (ctx && ctx->Ui.GetGameUiRoot() != 0)
             ? StatusLevel::Ok
             : StatusLevel::Warn,
         I18n::Tr("coverage_ui_needs_game"));
 
-    // Render
     add("Render",
         (snap.LargeMap.IsVisible || snap.MiniMap.IsVisible)
             ? StatusLevel::Ok
             : StatusLevel::Warn,
         I18n::Tr("coverage_open_map"));
 
-    // Terrain
     {
         auto wg = ctx ? ctx->Terrain.GetWalkableGrid() : PluginSDK::WalkableGridHandle{};
         add("Terrain", wg.Valid() ? StatusLevel::Ok : StatusLevel::Warn,
             wg.Valid() ? std::string{} : I18n::Tr("coverage_no_walkable"));
     }
 
-    // Memory
     add("Memory",
         (ctx && ctx->Memory.GetBaseAddress() != 0)
             ? StatusLevel::Ok
             : StatusLevel::Fail);
 
-    // Log
-    add("Log", StatusLevel::Ok);  // Always available; use button in Log tab to test
+    add("Log", StatusLevel::Ok);  // has no state to check: the Log tab sends test lines
 
-    // Events
-    add("Events", StatusLevel::Ok);  // Counter values shown in Events tab
+    add("Events", StatusLevel::Ok);  // the Events tab shows the counters
 
-    // Prices (host-loaded poe2scout market data; shared by all plugins)
+    // Loaded by the host in the background from the price source chosen in Settings -> Prices, refreshed
+    // while the program runs (follow GetRevision()), shared by all plugins.
     if (!ctx) {
         add("Prices", StatusLevel::Fail, I18n::Tr("coverage_abi_missing"));
     } else {

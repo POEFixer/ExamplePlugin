@@ -1,20 +1,40 @@
 #pragma once
-// ============================================================================
-// ExampleBuffs.h — v6 SDK
-// ============================================================================
-// Demonstrates reading the player's Buffs component and rendering a list with
-// progress bars and filtering. Uses ctx->Components.EnumerateAggregatedBuffs()
-// so multi-instance charge stacks (e.g. Chayula breach charges, stored as N
-// separate StatusEffect instances) show their summed count in the Charges
-// column — matching the in-game charge-stack icon. Swap in EnumerateBuffs()
-// for the raw per-instance list instead.
-// ============================================================================
+// The player's buffs as a table with filtering, sorting and progress bars. EnumerateAggregatedBuffs() sums
+// the charges of equal effects, as the game's icon shows them (Chayula breach charges are N separate effects
+// of one charge each); EnumerateBuffs() returns the raw list.
 
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "../../../POEFixer/imgui/imgui.h"
 #include "Text.h"
+#include <algorithm>
+#include <limits>
+#include <string>
+#include <vector>
 
 namespace Examples {
+
+// The table's columns; the order of the TableSetupColumn calls below.
+enum BuffColumn { kBuffName, kBuffTimeLeft, kBuffTotalTime, kBuffCharges, kBuffSource, kBuffProgress, kBuffColumns };
+
+// Orders the rows as the header the user clicked says. On every frame, not only when SpecsDirty is set:
+// the host hands over a new list in its own order each time. A permanent buff has the longest time.
+inline void SortBuffs(std::vector<PluginSDK::Buff>& buffs, const ImGuiTableSortSpecs* specs) {
+    if (!specs || specs->SpecsCount == 0) return;
+    const ImGuiTableColumnSortSpecs& by = specs->Specs[0];
+    const auto time = [](float seconds) { return seconds > 0 ? seconds : (std::numeric_limits<float>::max)(); };
+    const auto less = [&](const PluginSDK::Buff& a, const PluginSDK::Buff& b) {
+        switch (by.ColumnIndex) {
+            case kBuffTimeLeft:  return time(a.TimeLeft) < time(b.TimeLeft);
+            case kBuffTotalTime: return time(a.TotalTime) < time(b.TotalTime);
+            case kBuffCharges:   return a.Charges < b.Charges;
+            case kBuffSource:    return a.SourceEntityId < b.SourceEntityId;
+            default:             return a.Name < b.Name;
+        }
+    };
+    std::stable_sort(buffs.begin(), buffs.end(), [&](const PluginSDK::Buff& a, const PluginSDK::Buff& b) {
+        return by.SortDirection == ImGuiSortDirection_Descending ? less(b, a) : less(a, b);
+    });
+}
 
 inline void DrawBuffsPanel(const PluginSDK::Context* ctx,
                            const PluginSDK::Snapshot& snapshot) {
@@ -38,7 +58,7 @@ inline void DrawBuffsPanel(const PluginSDK::Context* ctx,
     static char buffFilter[64] = "";
     ImGui::InputText(I18n::TrId("buffs_filter"), buffFilter, sizeof(buffFilter));
 
-    if (ImGui::BeginTable("BuffTable", 6,
+    if (ImGui::BeginTable("BuffTable", kBuffColumns,
         ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
         ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY |
         ImGuiTableFlags_Sortable,
@@ -51,8 +71,10 @@ inline void DrawBuffsPanel(const PluginSDK::Context* ctx,
         ImGui::TableSetupColumn(I18n::TrId("buffs_total_time"), ImGuiTableColumnFlags_WidthFixed, 0.0f);
         ImGui::TableSetupColumn(I18n::TrId("common_charges"), ImGuiTableColumnFlags_WidthFixed, 0.0f);
         ImGui::TableSetupColumn(I18n::TrId("buffs_source_entity"), ImGuiTableColumnFlags_WidthFixed, 0.0f);
-        ImGui::TableSetupColumn(I18n::TrId("buffs_progress"), ImGuiTableColumnFlags_WidthFixed, 0.0f);
+        ImGui::TableSetupColumn(I18n::TrId("buffs_progress"),
+                                ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, 0.0f);
         ImGui::TableHeadersRow();
+        SortBuffs(buffs, ImGui::TableGetSortSpecs());
 
         for (const auto& b : buffs) {
             if (buffFilter[0] != '\0') {

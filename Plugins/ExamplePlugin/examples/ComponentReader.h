@@ -1,35 +1,96 @@
 #pragma once
-// ============================================================================
-// ComponentReader.h — v6 SDK
-// ============================================================================
-// Demonstrates calling ctx->Components.ReadXxx() on the addresses already
-// available in Snapshot::Entities[i].Components. Replaces the v5 demo that
-// went through ComponentCache.HasLife() / ReadLifeComponent() etc.
-// ============================================================================
+// The component addresses that come with every entity (Entity::Components), read through
+// ctx->Components.ReadXxx(), and the service's enumerators and helpers.
 
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "../../../POEFixer/imgui/imgui.h"
+#include "ExampleEntities.h"   // EntityList
 #include "SdkStatus.h"
 #include "Text.h"
 #include <algorithm>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace Examples {
 
+// The first items on the ground. Each is a WorldItem container entity; the item itself (with the
+// Mods / Base / Stack / Sockets components) is another entity, reached via
+// ctx->Entities.GetWorldItemInner(containerAddress). Those reads go to the game's memory, so they are
+// made once per copy of the entity list, for the rows shown, and never per frame.
+struct GroundItems {
+    static constexpr size_t kRows = 20;
+    struct Row {
+        uint32_t Id = 0;
+        std::optional<PluginSDK::Entity> Inner;   // nullopt: not resolved yet
+        PluginSDK::ItemMods Mods;                 // Valid == false (and all zero) when it could not be read
+        std::string UniqueName, BaseTypeName;     // the game's own names: shown as the game gives them
+    };
+    int Total = 0;   // of the whole list
+    std::vector<Row> Rows;
+
+    void Refresh(const PluginSDK::Context* ctx, const EntityList& list) {
+        if (m_revision == list.Revision) return;
+        m_revision = list.Revision;
+        Total = 0;
+        Rows.clear();
+        for (const auto& e : list.Entities) {
+            if (e.EntityType != PluginSDK::EntityType::Item) continue;
+            ++Total;
+            if (Rows.size() >= kRows) continue;
+            Row row;
+            row.Id = e.Id;
+            row.Inner = ctx->Entities.GetWorldItemInner(e.Address);
+            if (row.Inner) {
+                // The InventoryService readers resolve a container by themselves: its own address will do.
+                row.Mods = ctx->Inventory.ReadItemMods(e.Address);
+                row.BaseTypeName = ctx->Inventory.ReadItemBaseTypeName(e.Address);
+                row.UniqueName = ctx->Inventory.ReadItemUniqueName(e.Address);
+            }
+            Rows.push_back(std::move(row));
+        }
+    }
+
+private:
+    uint64_t m_revision = 0;   // EntityList::Revision
+};
+
+// The last two parts of a metadata path ("Rings/Ring1"), ASCII.
+inline std::string LastPathParts(const std::wstring& path) {
+    std::string narrow;
+    narrow.reserve(path.size());
+    for (wchar_t c : path) narrow += (c < 128) ? static_cast<char>(c) : '?';
+    const size_t last = narrow.rfind('/');
+    const size_t previous = (last != std::string::npos && last > 0) ? narrow.rfind('/', last - 1) : std::string::npos;
+    return previous != std::string::npos ? narrow.substr(previous + 1) : narrow;
+}
+
+// "... (12 more with Life)" under a list that stopped at its row limit.
+inline void ShowMoreWith(const char* component, long long more) {
+    if (more > 0)
+        ImGui::TextDisabled("%s", I18n::TrF("components_more_with",
+            { { "count", Num("%lld", more) }, { "component", component } }).c_str());
+}
+
 inline void ShowComponentReaderDemo(const PluginSDK::Context* ctx,
-                                    const PluginSDK::Snapshot& snapshot) {
+                                    const PluginSDK::Snapshot& snapshot,
+                                    EntityList& list, GroundItems& ground) {
     if (!ctx) return;
     if (snapshot.State != PluginSDK::GameState::InGame) {
         ImGui::TextDisabled("%s", I18n::Tr("common_not_in_game"));
         return;
     }
+    list.Refresh(ctx, snapshot.AreaChangeCounter);
+    const std::vector<PluginSDK::Entity>& entities = list.Entities;
 
     ImGui::TextUnformatted(I18n::Tr("components_title"));
     ImGui::Separator();
 
     if (ImGui::CollapsingHeader(I18n::TrId("components_entity_health"))) {
+        const auto withLife = std::count_if(entities.begin(), entities.end(),
+            [](const PluginSDK::Entity& e) { return e.Components.HasLife(); });
         int shown = 0;
-        for (const auto& entity : snapshot.Entities) {
+        for (const auto& entity : entities) {
             if (!entity.Components.HasLife()) continue;
 
             auto life = ctx->Components.ReadLife(entity.Components.Life);
@@ -42,9 +103,7 @@ inline void ShowComponentReaderDemo(const PluginSDK::Context* ctx,
                                                      { "percent", Num("%.0f", hpPct) } }));
 
             if (++shown >= 20) {
-                ImGui::TextDisabled("%s", I18n::TrF("components_more_with",
-                    { { "count", Num("%d", static_cast<int>(snapshot.Entities.size()) - shown) },
-                      { "component", "Life" } }).c_str());
+                ShowMoreWith("Life", withLife - shown);
                 break;
             }
         }
@@ -52,8 +111,10 @@ inline void ShowComponentReaderDemo(const PluginSDK::Context* ctx,
     }
 
     if (ImGui::CollapsingHeader(I18n::TrId("components_entity_positions"))) {
+        const auto withRender = std::count_if(entities.begin(), entities.end(),
+            [](const PluginSDK::Entity& e) { return e.Components.HasRender(); });
         int shown = 0;
-        for (const auto& entity : snapshot.Entities) {
+        for (const auto& entity : entities) {
             if (!entity.Components.HasRender()) continue;
 
             auto render = ctx->Components.ReadRender(entity.Components.Render);
@@ -65,9 +126,7 @@ inline void ShowComponentReaderDemo(const PluginSDK::Context* ctx,
                                                         { "z", Num("%.1f", render.WorldZ) } }));
 
             if (++shown >= 20) {
-                ImGui::TextDisabled("%s", I18n::TrF("components_more_with",
-                    { { "count", Num("%d", static_cast<int>(snapshot.Entities.size()) - shown) },
-                      { "component", "Render" } }).c_str());
+                ShowMoreWith("Render", withRender - shown);
                 break;
             }
         }
@@ -75,128 +134,59 @@ inline void ShowComponentReaderDemo(const PluginSDK::Context* ctx,
     }
 
     if (ImGui::CollapsingHeader(I18n::TrId("components_ground_items"))) {
-        // Ground items are WorldItem container entities. The inner item
-        // entity (with Mods/Base/Stack/Sockets components) is reached via
-        // ctx->Entities.GetWorldItemInner(containerAddr).
-
-        int total = 0;
-        int withMods = 0;
-        for (const auto& e : snapshot.Entities) {
-            if (e.EntityType != PluginSDK::EntityType::Item) continue;
-            ++total;
-            auto inner = ctx->Entities.GetWorldItemInner(e.Address);
-            if (inner && inner->Components.HasMods()) ++withMods;
-        }
-        Show(I18n::TrF("components_world_items", { { "total", Num("%d", total) },
-                                                   { "mods", Num("%d", withMods) } }));
-        if (total == 0) {
+        ground.Refresh(ctx, list);
+        Show(I18n::TrF("components_world_items", { { "total", Num("%d", ground.Total) } }));
+        if (ground.Total == 0) {
             ImGui::TextDisabled("%s", I18n::Tr("components_walk_near_item"));
         } else {
             ImGui::Separator();
-            int shown = 0;
-            for (const auto& entity : snapshot.Entities) {
-                if (entity.EntityType != PluginSDK::EntityType::Item) continue;
-
-                auto inner = ctx->Entities.GetWorldItemInner(entity.Address);
-                if (!inner) {
-                    ImGui::TextDisabled("id=%u", entity.Id);   // a field dump (code), then the note (a text)
+            for (const GroundItems::Row& row : ground.Rows) {
+                if (!row.Inner) {
+                    ImGui::TextDisabled("id=%u", row.Id);   // a field dump (code), then the note (a text)
                     ImGui::SameLine();
                     ImGui::TextDisabled("%s", I18n::Tr("components_inner_unresolved"));
-                    if (++shown >= 20) break;
                     continue;
                 }
 
-                // Truncate inner path to last 2 segments for readability.
-                std::string narrowPath;
-                narrowPath.reserve(inner->Path.size());
-                for (wchar_t c : inner->Path)
-                    narrowPath += (c < 128) ? static_cast<char>(c) : '?';
-                size_t lastSlash = narrowPath.rfind('/');
-                size_t prevSlash = (lastSlash != std::string::npos && lastSlash > 0)
-                                       ? narrowPath.rfind('/', lastSlash - 1)
-                                       : std::string::npos;
-                std::string shortPath = (prevSlash != std::string::npos)
-                                            ? narrowPath.substr(prevSlash + 1)
-                                            : narrowPath;
-
-                // Rarity colour: 0=Normal (white), 1=Magic (blue),
-                // 2=Rare (yellow), 3=Unique (orange).
-                int rarity = 0;
-                int itemLevel = 0;
-                bool isIdentified = false;
-                bool isCorrupted = false;
-                int implicitCount = 0;
-                int explicitCount = 0;
-                if (inner->Components.HasMods()) {
-                    auto mods = ctx->Components.ReadMods(inner->Components.Mods);
-                    if (mods.Valid) {
-                        rarity        = mods.Rarity;
-                        itemLevel     = mods.ItemLevel;
-                        isIdentified  = mods.IsIdentified;
-                        isCorrupted   = mods.IsCorrupted;
-                    }
-                    // InventoryService::ReadItemMods returns a default-constructed
-                    // ItemMods on failure; empty vectors mean no mods.
-                    PluginSDK::ItemMods modList =
-                        ctx->Inventory.ReadItemMods(entity.Address);
-                    implicitCount = static_cast<int>(modList.ImplicitMods.size());
-                    explicitCount = static_cast<int>(modList.ExplicitMods.size());
-                }
-
-                // Item names — both auto-resolve WorldItem containers (Task 4),
-                // so passing the container address directly works. They are the
-                // game's own names: shown as the game gives them.
-                std::string baseTypeName = ctx->Inventory.ReadItemBaseTypeName(entity.Address);
-                std::string uniqueName   = ctx->Inventory.ReadItemUniqueName(entity.Address);
-
+                const int rarity = row.Mods.Rarity;
                 ImVec4 colour =
                     rarity == 1 ? ImVec4(0.55f, 0.65f, 1.00f, 1.0f)  // magic
                   : rarity == 2 ? ImVec4(1.00f, 0.95f, 0.45f, 1.0f)  // rare
                   : rarity == 3 ? ImVec4(1.00f, 0.60f, 0.20f, 1.0f)  // unique
                   :               ImVec4(0.95f, 0.95f, 0.95f, 1.0f); // normal
                 ImGui::PushStyleColor(ImGuiCol_Text, colour);
-                // Line 1: rarity-coloured display name.
-                //   Unique items get "Unique Name (Base Type)".
-                //   Non-uniques just show the base type name.
-                //   Fallback to truncated metadata path if names are empty
-                //   (e.g. very early mid-spawn before names are streamed in).
-                if (!uniqueName.empty()) {
-                    ImGui::Text("%s %s", uniqueName.c_str(), baseTypeName.c_str());
-                } else if (!baseTypeName.empty()) {
-                    ImGui::TextUnformatted(baseTypeName.c_str());
+                // A unique shows "Unique Name Base Type", any other item its base type; the end of the metadata path when
+                // the game has not loaded the names yet.
+                if (!row.UniqueName.empty()) {
+                    ImGui::Text("%s %s", row.UniqueName.c_str(), row.BaseTypeName.c_str());
+                } else if (!row.BaseTypeName.empty()) {
+                    ImGui::TextUnformatted(row.BaseTypeName.c_str());
                 } else {
-                    ImGui::TextUnformatted(shortPath.c_str());
+                    ImGui::TextUnformatted(LastPathParts(row.Inner->Path).c_str());
                 }
                 ImGui::PopStyleColor();
-                // Line 2: indented diagnostic row (uncoloured): a field dump, as in code.
+                // A field dump: English, as in code.
                 ImGui::TextDisabled(
-                    "    id=%u  iLvl=%d  rarity=%d  ident=%s  corr=%s  +%d/%dM",
-                    entity.Id, itemLevel, rarity,
-                    isIdentified ? "y" : "n",
-                    isCorrupted  ? "y" : "n",
-                    implicitCount, explicitCount);
-
-                if (++shown >= 20) {
-                    ImGui::TextDisabled("%s",
-                        I18n::TrF("components_more_items", { { "count", Num("%d", total - shown) } }).c_str());
-                    break;
-                }
+                    "    id=%u  iLvl=%d  rarity=%d  ident=%s  corr=%s  +%zu/%zuM",
+                    row.Id, row.Mods.ItemLevel, rarity,
+                    row.Mods.IsIdentified ? "y" : "n",
+                    row.Mods.IsCorrupted  ? "y" : "n",
+                    row.Mods.ImplicitMods.size(), row.Mods.ExplicitMods.size());
             }
+            const int more = ground.Total - static_cast<int>(ground.Rows.size());
+            if (more > 0)
+                ImGui::TextDisabled("%s", I18n::TrF("components_more_items", { { "count", Num("%d", more) } }).c_str());
         }
     }
 
     if (ImGui::CollapsingHeader(I18n::TrId("components_ground_effects"))) {
-        // GroundEffect lives on VisibleServerGroundEffect entities, which all
-        // share the same metadata path — TypeId is what tells the variants apart
-        // (ShockedGround / IgnitedGround / CausticCloud / ChilledGround / ...).
-        // NOTE: ReadGroundEffect takes the ENTITY address, NOT a component
-        // address — the host resolves the "GroundEffect" component itself (it is
-        // not part of Entity::Components, so there is no Components.GroundEffect).
-        // Radius is in world units (0 = unset by that variant); to draw the area
-        // on the ground, project a ring with ctx->Render.WorldToScreen (see
-        // ExampleRender).
+        // VisibleServerGroundEffect entities all share one metadata path: TypeId tells the variants apart
+        // (ShockedGround, IgnitedGround, CausticCloud, ChilledGround, ...). ReadGroundEffect takes the ENTITY
+        // address, not a component's: the host finds the "GroundEffect" component itself, and Entity::Components has
+        // no entry for it. Radius is in world units (0: this variant sets none); to draw the area, project a ring
+        // with ctx->Render.WorldToScreen.
         int shown = 0;
-        for (const auto& entity : snapshot.Entities) {
+        for (const auto& entity : entities) {
             if (entity.Path.find(L"VisibleServerGroundEffect") == std::wstring::npos)
                 continue;
 
@@ -350,13 +340,11 @@ inline void ShowComponentReaderDemo(const PluginSDK::Context* ctx,
                 I18n::TrF("components_address_zero", { { "component", "Stats" } }).c_str());
         }
 
-        // Item mods enumeration requires an item entity; skipped here unless a
-        // nearby item has Mods. The Item Mods (Nearby Items) header above covers it.
+        // Item mods need an item entity: the "Items on Ground" header above reads them.
         ImGui::TextDisabled("%s", I18n::Tr("components_enum_item_mods"));
 
-        // Monster mods live on monster entities (ObjectMagicProperties / OMP),
-        // not the player. See the per-entity "Monster Mods" node in the Entities
-        // tab for a live ctx->Components.EnumerateMonsterMods(OMP) demo.
+        // Monster mods live on monster entities (ObjectMagicProperties, OMP), not on the player: the "Monster Mods"
+        // node of the Entities tab reads them with ctx->Components.EnumerateMonsterMods(OMP).
         ImGui::TextDisabled("%s", I18n::Tr("components_enum_monster_mods"));
     }
 
@@ -391,32 +379,31 @@ inline void ShowComponentReaderDemo(const PluginSDK::Context* ctx,
                            { { "value", YesNo(ctx->Components.IsChestOpened(player.Components.Chest)) } }));
         }
 
-        // Item helpers - only meaningful for items, not the player. Demonstrated
-        // for the first nearby item entity that has Mods component.
-        for (const auto& entity : snapshot.Entities) {
-            if (!entity.Components.HasMods()) continue;
-            if (!entity.Components.HasStack() && !entity.Components.HasBase()) continue;
+        // The item helpers need an item: the first one on the ground. Mods and Stack are components of the item inside
+        // the container (GroundItems).
+        ground.Refresh(ctx, list);
+        for (const GroundItems::Row& row : ground.Rows) {
+            if (!row.Inner || !row.Inner->Components.HasMods()) continue;
+            const PluginSDK::ComponentAddresses& item = row.Inner->Components;
             ImGui::Separator();
-            Show(I18n::TrF("components_item_helpers", { { "id", Num("%u", entity.Id) } }));
-            if (entity.Components.HasMods()) {
-                int rarity = ctx->Components.GetItemRarity(entity.Components.Mods);
-                bool ident = ctx->Components.IsItemIdentified(entity.Components.Mods);
+            Show(I18n::TrF("components_item_helpers", { { "id", Num("%u", row.Id) } }));
+            ImGui::Indent();
+            Show(I18n::TrF("components_item_rarity",
+                           { { "rarity", Num("%d", ctx->Components.GetItemRarity(item.Mods)) } }));
+            ImGui::SameLine(0.0f, ImGui::GetFontSize());
+            Show(I18n::TrF("components_item_identified",
+                           { { "identified", YesNo(ctx->Components.IsItemIdentified(item.Mods)) } }));
+            ImGui::Unindent();
+            Examples::StatusBadge(Examples::StatusLevel::Ok,
+                "GetItemRarity + IsItemIdentified");
+            if (item.HasStack()) {
                 ImGui::Indent();
-                Show(I18n::TrF("components_item_rarity", { { "rarity", Num("%d", rarity) } }));
-                ImGui::SameLine(0.0f, ImGui::GetFontSize());
-                Show(I18n::TrF("components_item_identified", { { "identified", YesNo(ident) } }));
-                ImGui::Unindent();
-                Examples::StatusBadge(Examples::StatusLevel::Ok,
-                    "GetItemRarity + IsItemIdentified");
-            }
-            if (entity.Components.HasStack()) {
-                int stack = ctx->Components.GetStackCount(entity.Components.Stack);
-                ImGui::Indent();
-                Show(I18n::TrF("components_item_stack", { { "count", Num("%d", stack) } }));
+                Show(I18n::TrF("components_item_stack",
+                               { { "count", Num("%d", ctx->Components.GetStackCount(item.Stack)) } }));
                 ImGui::Unindent();
                 Examples::StatusBadge(Examples::StatusLevel::Ok, "GetStackCount");
             }
-            break;  // first matching item is enough
+            break;  // the first one is enough
         }
     }
 }

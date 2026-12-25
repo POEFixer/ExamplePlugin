@@ -1,30 +1,16 @@
-// ============================================================================
-// ExamplePlugin — v6 SDK showcase
-// ============================================================================
-// PLUGIN_EXPORTS is defined in the project preprocessor definitions, which
-// makes PluginSDK.h emit the PluginSDK_AttachHost export and define the
-// PLUGIN_API decorator as __declspec(dllexport).
+// ExamplePlugin: the showcase of the v6 plugin SDK. One demo tab per service (examples/*.h), a settings tab as
+// the reference layout of the UI kit (PluginUi.h), the info window as a host informational window
+// (PluginInfoWindow.h: rules in DrawUI), and texts in the program language (examples/Text.h).
 //
-// Features:
-//   - Area Info, Player Vitals, WorldToScreen
-//   - Player Buffs with filtering and progress bars
-//   - Nearby Entities with components (via v6 Components service)
-//   - Inventories with names, grid view, items, and per-entity mods
-//   - Memory Info with hex viewer
-//   - Game UI Explorer (via v6 Ui service — no raw offsets)
-//   - Overlay mode support
-//   - The info window as a host informational window (PluginInfoWindow.h):
-//     gear menu, in / out of game, remembered place (see DrawUI)
-//   - Texts in the program language (PluginI18n.h): lang/<code>.json next to
-//     the DLL, English compiled in (lang_en.generated.h); how: examples/Text.h
-// ============================================================================
+// PLUGIN_EXPORTS (set in the project) makes PluginSDK.h emit the PluginSDK_AttachHost export and define
+// PLUGIN_API as __declspec(dllexport).
 
 #include "../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "lang_en.generated.h"   // the embedded English: once per DLL, after PluginSDK.h
 #include "../../POEFixer/imgui/imgui.h"
 #include "../../POEFixer/imgui/IconsFontAwesome6.h"
 #include "../../POEFixer/plugin_sdk/PluginUi.h"
-#include "../../POEFixer/plugin_sdk/PluginInfoWindow.h"   // informational windows (see DrawUI)
+#include "../../POEFixer/plugin_sdk/PluginInfoWindow.h"
 
 #include "examples/Text.h"
 #include "examples/ExampleBuffs.h"
@@ -41,11 +27,11 @@
 #include "examples/ExampleEvents.h"
 #include "examples/ExampleLog.h"
 #include "examples/ExamplePrices.h"
+#include "SettingsFile.h"   // settings that survive a crash and a damaged file
 
-#include <fstream>
 #include <filesystem>
+#include <sstream>
 #include <string>
-#include <chrono>
 #include <cfloat>
 #include <algorithm>
 
@@ -55,11 +41,6 @@ using Examples::Show;
 
 class ExamplePlugin : public PluginSDK::Plugin {
 public:
-    ExamplePlugin() {
-        // Avoid the "first frame elapsed = since 1970" bug from the v5 plugin.
-        m_LastInventoryScan = std::chrono::steady_clock::now();
-    }
-
     const char* GetName() const override { return "Example Plugin"; }
 
     void OnEnable(bool /*isGameAttached*/) override {
@@ -71,21 +52,24 @@ public:
 
     void OnDisable() override {
         Examples::UnsubscribeAll(ctx(), m_eventsState);
+        // Nothing of the game is kept while the plugin is off.
+        m_entityList = {};
+        m_groundItems = {};
+        m_inventoryTab = {};
+        m_UiExplorer = {};
         ctx()->Log.Info("ExamplePlugin v6 disabled");
     }
 
-    // Settings use the plugin UI kit (PluginUi.h): one card per section, one
-    // measured label column per block, a tip on every non-obvious control,
-    // dependents dimmed rather than hidden. This is the reference layout for
-    // plugin settings; tools/plugin_ui_preview renders it to PNG.
+    // The reference layout for plugin settings, with the UI kit (PluginUi.h): one card per section, one measured
+    // label column per block, a tip on every non-obvious control, dependents dimmed rather than hidden.
+    // tools/plugin_ui_preview renders it to PNG.
     void DrawSettings() override {
         BindImGui();   // the menu's context (see BindImGui)
         using namespace PluginUi;
         bool changed = false;
 
-        // --- Window ----------------------------------------------------------
-        // Every text is a key of lang/en.json (see examples/Text.h). Check() keeps its
-        // own ImGui id ("###showWindow"), so only the label is translated.
+        // Every text is a key of lang/en.json (examples/Text.h). Check() keeps its own ImGui id ("###showWindow"),
+        // so only the label is translated.
         BeginCard("##exampleWindow");
         Heading(ICON_FA_WINDOW_MAXIMIZE, I18n::Tr("settings_info_window"));
         changed |= Check(I18n::Tr("settings_show_window"), "showWindow", &m_ShowWindow,
@@ -111,7 +95,6 @@ public:
         EndCard();
         ImGui::Spacing();
 
-        // --- Demo tabs -------------------------------------------------------
         BeginCard("##examplePanels");
         Heading(ICON_FA_TABLE_COLUMNS, I18n::Tr("settings_demo_tabs"), I18n::Tr("settings_demo_tabs_help"));
         ImGui::BeginDisabled(!m_ShowWindow);
@@ -164,39 +147,42 @@ public:
         }
         EndCard();
 
-        if (changed) SaveSettings();
+        // Once per finished change: a slider reports a change on every frame it is dragged.
+        m_settingsChanged |= changed;
+        if (m_settingsChanged && !ImGui::IsAnyItemActive()) {
+            m_settingsChanged = false;
+            SaveSettings();
+        }
     }
 
     void DrawUI() override {
         BindImGui();   // the in-game overlay's context (see BindImGui)
-        // Toggle hotkey: one cheap key-state read per frame, edge-triggered.
+        // Toggle hotkey: one key-state read per frame, acting on the press. GetAsyncKeyState sees every
+        // key press on the PC, so it listens only while the game is in front, the menu is closed and no
+        // key is being bound. In every other case the key counts as held: it must be released once
+        // before it acts, also the key that was just bound.
         if (m_ToggleKey != 0) {
-            const bool down = (::GetAsyncKeyState(m_ToggleKey) & 0x8000) != 0;
-            if (down && !m_ToggleKeyDown) m_ShowWindow = !m_ShowWindow;
+            const bool listen = ctx()->Game.IsForeground() && !ctx()->Game.IsMenuVisible() &&
+                                !PluginUi::IsCapturingHotkey();
+            const bool down = !listen || (::GetAsyncKeyState(m_ToggleKey) & 0x8000) != 0;
+            if (listen && down && !m_ToggleKeyDown) m_ShowWindow = !m_ShowWindow;
             m_ToggleKeyDown = down;
         }
         if (!m_ShowWindow) return;
 
-        PluginSDK::Snapshot snapshot = ctx()->Game.GetSnapshot();
-
-        // --- Informational window (PluginInfoWindow.h, POEFixer 366+) ---------
-        // PluginSDK::InfoWindow replaces ImGui::Begin / End for a window that shows
-        // information (a counter, a list, this demo). The host then:
-        //   * draws a gear button (in the title bar; top-right corner on hover for a
-        //     title-less window) with Lock window, Game overlay mode, Reset position
-        //     and Close (Close only when an `open` flag is passed);
-        //   * remembers the window's position (in game and out of game separately),
-        //     size and collapsed state in its own file, keyed by plugin id + o.id;
-        //   * with Game overlay mode off, draws the window outside the game, anywhere
-        //     on the screens, in another ImGui context it binds this plugin to while
-        //     the window is open.
-        // So: never SetNextWindowPos / Collapsed (nor Size, unless the window is
-        // AlwaysAutoResize / NoResize) for it; push window-level style and call
-        // SetNextWindowBgAlpha / SetNextWindowSizeConstraints before it and pop only
-        // after it ended; inside it draw only into the window (no
-        // GetForegroundDrawList: the UI Explorer's on-game highlights are drawn after
-        // the window, below); after Close save the flag like any setting. On an older
-        // host it is a plain ImGui window at legacyPos / defaultPos.
+        // The informational window (PluginInfoWindow.h, POEFixer 366+): PluginSDK::InfoWindow replaces ImGui::Begin /
+        // End for a window that shows information. The host
+        //   * draws a gear button (in the title bar; top-right corner on hover for a title-less window) with Lock
+        //     window, Game overlay mode, Reset position and Close (Close only when an `open` flag is passed);
+        //   * remembers its position (in game and out of game separately), size and collapsed state in its own file,
+        //     keyed by plugin id + o.id;
+        //   * with Game overlay mode off draws it outside the game, anywhere on the screens, in another ImGui
+        //     context, to which it binds this plugin while the window is open.
+        // So never SetNextWindowPos / Collapsed for it (nor Size, unless it is AlwaysAutoResize / NoResize). Push
+        // window-level style and call SetNextWindowBgAlpha / SetNextWindowSizeConstraints before it, pop only after it
+        // ended. Inside it draw only into the window: no GetForegroundDrawList (the UI Explorer's highlights are drawn
+        // after it, below). After Close save the flag like any setting. On an older host it is a plain ImGui window at
+        // legacyPos / defaultPos.
         PluginSDK::InfoWindowOptions o;
         o.id = "main";                            // stable, 1-48 of [A-Za-z0-9_.-]
         o.title = "Example Plugin v6";
@@ -208,14 +194,20 @@ public:
         ImGui::SetNextWindowBgAlpha(m_WindowAlpha);
         {
             PluginSDK::InfoWindow window(ctx()->Overlay, o, &m_ShowWindow);   // Close clears m_ShowWindow
-            if (window) DrawWindowContents(snapshot);
+            if (window) DrawWindowContents();
         }   // the window ends here
         if (!m_ShowWindow) SaveSettings();       // closed from its title-bar X or gear menu
         m_UiExplorer.DrawHighlights();           // over the game, now that the window ended
     }
 
-    // The info window's contents (the window is open; see DrawUI).
-    void DrawWindowContents(const PluginSDK::Snapshot& snapshot) {
+    // The info window's contents: called only while the window is open and not collapsed (see DrawUI),
+    // so the plugin reads nothing of the game for a window nobody sees.
+    void DrawWindowContents() {
+        // The player, the area, the maps and the vitals of this frame. The type leaves the other
+        // entities out before their strings are copied; the tabs that list entities keep a list of
+        // their own (EntityList in examples/ExampleEntities.h says why).
+        const PluginSDK::Snapshot snapshot = ctx()->Game.GetSnapshot(PluginSDK::EntityType::Player);
+
         if (!snapshot.IsAttached) {
             ImGui::TextColored(ImVec4(1, 0.3f, 0.3f, 1), "%s", I18n::Tr("window_not_attached"));
             return;
@@ -252,12 +244,12 @@ public:
             }
 
             if (m_ShowEntities && ImGui::BeginTabItem(I18n::TrId("tab_entities"))) {
-                Examples::DrawEntitiesPanel(ctx(), snapshot);
+                Examples::DrawEntitiesPanel(ctx(), snapshot, m_entityList);
                 ImGui::EndTabItem();
             }
 
             if (m_ShowInventory && ImGui::BeginTabItem(I18n::TrId("tab_inventories"))) {
-                Examples::DrawInventoryPanel(ctx(), m_LastInventoryScan);
+                Examples::DrawInventoryPanel(ctx(), snapshot, m_inventoryTab);
                 ImGui::EndTabItem();
             }
 
@@ -277,7 +269,7 @@ public:
             }
 
             if (m_ShowComponentReader && ImGui::BeginTabItem(I18n::TrId("tab_components"))) {
-                Examples::ShowComponentReaderDemo(ctx(), snapshot);
+                Examples::ShowComponentReaderDemo(ctx(), snapshot, m_entityList, m_groundItems);
                 ImGui::EndTabItem();
             }
 
@@ -317,41 +309,21 @@ public:
 
     bool WantsOverlay() const override { return m_WantsOverlay; }
 
+    // The host calls this once a minute, when the plugin is turned off and at exit; the plugin itself after a
+    // change. SettingsFile writes only a text that differs from the file's.
     void SaveSettings() override {
-        namespace fs = std::filesystem;
-        fs::path dir = DirectoryPath() / "config";
-        std::error_code ec;
-        fs::create_directories(dir, ec);
-        std::ofstream file(dir / "settings.txt");
-        if (!file.is_open()) return;
-        file << "ShowWindow=" << (m_ShowWindow ? 1 : 0) << "\n";
-        file << "ShowEntities=" << (m_ShowEntities ? 1 : 0) << "\n";
-        file << "ShowBuffs=" << (m_ShowBuffs ? 1 : 0) << "\n";
-        file << "ShowInventory=" << (m_ShowInventory ? 1 : 0) << "\n";
-        file << "ShowFlasks=" << (m_ShowFlasks ? 1 : 0) << "\n";
-        file << "ShowMemoryInfo=" << (m_ShowMemoryInfo ? 1 : 0) << "\n";
-        file << "ShowUiExplorer=" << (m_ShowUiExplorer ? 1 : 0) << "\n";
-        file << "ShowComponentReader=" << (m_ShowComponentReader ? 1 : 0) << "\n";
-        file << "ShowRender=" << (m_ShowRender ? 1 : 0) << "\n";
-        file << "ShowTerrain=" << (m_ShowTerrain ? 1 : 0) << "\n";
-        file << "ShowEvents=" << (m_ShowEvents ? 1 : 0) << "\n";
-        file << "ShowLog=" << (m_ShowLog ? 1 : 0) << "\n";
-        file << "ShowSkills=" << (m_ShowSkills ? 1 : 0) << "\n";
-        file << "ShowPrices=" << (m_ShowPrices ? 1 : 0) << "\n";
-        file << "WantsOverlay=" << (m_WantsOverlay ? 1 : 0) << "\n";
-        file << "WindowAlpha=" << m_WindowAlpha << "\n";
-        file << "ToggleKey=" << m_ToggleKey << "\n";
+        const std::string text = SettingsText();
+        if (m_settingsFile.ShouldReadAgain(text)) LoadSettings();
+        else m_settingsFile.Save(text);
     }
 
 private:
-    // Bind this DLL's own ImGui copy to the host's context at EVERY entry point
-    // that draws (OnEnable, DrawSettings, DrawUI). With Settings -> "Separate menu
-    // window" DrawSettings runs in the menu window's context and DrawUI in the
-    // in-game overlay's: two contexts, each with its own frame count, time,
-    // display size and windows. The host hands over the right one before each
-    // call (ctx()->ImGuiContext); never compare ImGui::GetFrameCount(), ImGui
-    // ids or windows between DrawSettings and DrawUI, and take the game's size
-    // from ctx()->Game.GetScreenSize(), not io.DisplaySize, in DrawSettings.
+    // Binds this DLL's own ImGui copy to the host's context at EVERY entry point that draws (OnEnable, DrawSettings,
+    // DrawUI). With Settings -> "Separate menu window" DrawSettings runs in the menu window's context and DrawUI in
+    // the in-game overlay's: two contexts, each with its own frame count, time, display size and windows. The host
+    // hands over the right one before each call (ctx()->ImGuiContext). Never compare ImGui::GetFrameCount(), ImGui
+    // ids or windows between the two, and in DrawSettings take the game's size from ctx()->Game.GetScreenSize(),
+    // not io.DisplaySize.
     void BindImGui() const {
         if (ctx()->ImGuiContext)
             ImGui::SetCurrentContext(static_cast<ImGuiContext*>(ctx()->ImGuiContext));
@@ -374,9 +346,8 @@ private:
                                                  { "height", Num("%d", snapshot.ScreenHeight) } }));
         }
 
-        // Map modifiers: match on StatId (the Stats.dat Id), not on statRowIndex,
-        // which moves when a patch inserts Stats.dat rows. mod.text is the game's own
-        // text and stays as the game gives it.
+        // Match a map modifier on StatId (the Stats.dat Id), not on statRowIndex, which moves when a patch inserts
+        // Stats.dat rows. mod.text is the game's own text and stays as the game gives it.
         if (ImGui::CollapsingHeader(I18n::TrId("area_mods"))) {
             const auto mods = ctx()->Game.GetAreaMods();
             if (mods.empty()) ImGui::TextDisabled("%s", I18n::Tr("area_mods_none"));
@@ -432,7 +403,6 @@ private:
                 Show(I18n::TrF("vitals_screen", { { "x", Num("%.0f", sx) }, { "y", Num("%.0f", sy) } }));
             }
 
-            // Player path (wchar → narrow display)
             const auto& p = snapshot.Player;
             if (!p.Path.empty()) {
                 std::string narrowPath;
@@ -441,20 +411,46 @@ private:
                     narrowPath += (c < 128) ? static_cast<char>(c) : '?';
                 Show(I18n::TrF("vitals_path", { { "path", narrowPath } }));
             }
-            // NearbyZone is a distance-from-player classification; for the Player
-            // entity itself it has no meaning (always None). Shown per-entity
-            // in the Entities tab where it's actually useful.
+            // NearbyZone is a distance from the player: always None for the player itself, so the Entities tab shows it.
             Show(I18n::TrF("vitals_entity_id", { { "id", Num("%u", p.Id) } }));
         }
     }
 
     void LoadSettings() {
-        namespace fs = std::filesystem;
-        fs::path settingsPath = DirectoryPath() / "config" / "settings.txt";
-        if (!fs::exists(settingsPath)) return;
+        m_settingsFile.Load(DirectoryPath() / "config" / "settings.txt",
+                            [this](const std::string& text) { return ReadSettings(text); },
+                            [this] { return SettingsText(); });
+        if (const std::string problem = m_settingsFile.TakeProblem(); !problem.empty())
+            ctx()->Log.Warn(("ExamplePlugin: " + problem).c_str());
+    }
 
-        std::ifstream file(settingsPath);
+    std::string SettingsText() const {
+        std::ostringstream out;
+        out << "ShowWindow=" << (m_ShowWindow ? 1 : 0) << "\n";
+        out << "ShowEntities=" << (m_ShowEntities ? 1 : 0) << "\n";
+        out << "ShowBuffs=" << (m_ShowBuffs ? 1 : 0) << "\n";
+        out << "ShowInventory=" << (m_ShowInventory ? 1 : 0) << "\n";
+        out << "ShowFlasks=" << (m_ShowFlasks ? 1 : 0) << "\n";
+        out << "ShowMemoryInfo=" << (m_ShowMemoryInfo ? 1 : 0) << "\n";
+        out << "ShowUiExplorer=" << (m_ShowUiExplorer ? 1 : 0) << "\n";
+        out << "ShowComponentReader=" << (m_ShowComponentReader ? 1 : 0) << "\n";
+        out << "ShowRender=" << (m_ShowRender ? 1 : 0) << "\n";
+        out << "ShowTerrain=" << (m_ShowTerrain ? 1 : 0) << "\n";
+        out << "ShowEvents=" << (m_ShowEvents ? 1 : 0) << "\n";
+        out << "ShowLog=" << (m_ShowLog ? 1 : 0) << "\n";
+        out << "ShowSkills=" << (m_ShowSkills ? 1 : 0) << "\n";
+        out << "ShowPrices=" << (m_ShowPrices ? 1 : 0) << "\n";
+        out << "WantsOverlay=" << (m_WantsOverlay ? 1 : 0) << "\n";
+        out << "WindowAlpha=" << m_WindowAlpha << "\n";
+        out << "ToggleKey=" << m_ToggleKey << "\n";
+        return out.str();
+    }
+
+    // False when no line holds a setting: the file is damaged. An absent key keeps its default.
+    bool ReadSettings(const std::string& text) {
+        std::istringstream file(text);
         std::string line;
+        bool any = false;
         while (std::getline(file, line)) {
             auto eq = line.find('=');
             if (eq == std::string::npos) continue;
@@ -482,7 +478,10 @@ private:
             else if (key == "ToggleKey") {
                 try { m_ToggleKey = std::clamp(std::stoi(val), 0, 0xFE); } catch (...) {}
             }
+            else continue;
+            any = true;
         }
+        return any;
     }
 
     bool m_ShowWindow = true;
@@ -504,12 +503,13 @@ private:
     float m_WindowAlpha = 0.9f;
     int m_ToggleKey = 0;            // Windows virtual-key code, 0 = none
     bool m_ToggleKeyDown = false;
+    bool m_settingsChanged = false;   // a change of the settings tab not saved yet
+    SettingsFile m_settingsFile;
 
-    // The demo-tab switches, drawn by DrawSettings in groups. The table holds KEYS of
-    // lang/en.json, never texts: a static is built once, the language can change later.
-    // I18n::Key marks each one for tools/plugin_i18n/gen.py --gate, which checks that the key is
-    // in lang/en.json (a bare "panel_buffs" literal would go unchecked, and en.json would
-    // report it as never used).
+    // The demo-tab switches, drawn by DrawSettings in groups. The table holds KEYS of lang/en.json, never texts: a
+    // static is built once, the language can change later. I18n::Key marks each one for tools/plugin_i18n/gen.py
+    // --gate, which then checks that the key is in lang/en.json (a bare literal would go unchecked, and the key
+    // would be reported as never used).
     struct PanelSwitch {
         const char* labelKey;
         const char* id;
@@ -536,15 +536,13 @@ private:
         { I18n::Key("panel_events"), "events", &ExamplePlugin::m_ShowEvents, true, 3, I18n::Key("panel_events_tip") },
         { I18n::Key("panel_log"), "log", &ExamplePlugin::m_ShowLog, true, 3, I18n::Key("panel_log_tip") },
     };
-    std::chrono::steady_clock::time_point m_LastInventoryScan;
+    Examples::EntityList m_entityList;
+    Examples::GroundItems m_groundItems;
+    Examples::InventoryTab m_inventoryTab;
     Examples::PluginUiExplorer m_UiExplorer;
     Examples::EventsDemoState m_eventsState;
     int m_logSentCount = 0;
 };
-
-// ============================================================================
-// v6 factory exports
-// ============================================================================
 
 extern "C" PLUGIN_API PluginSDK::Plugin* CreatePlugin() {
     return new ExamplePlugin();
@@ -558,6 +556,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* plugin) {
 POEFIXER_PLUGIN_INFO(
     "ExamplePlugin",
     "Example Plugin",
-    "1.0.8",
+    "1.0.9",
     "POEFixer",
     "Reference plugin for developers: live demos of every SDK service, from entities, buffs and inventories to the game UI tree, memory and prices.")

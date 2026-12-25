@@ -1,10 +1,8 @@
-// Plugins/ExamplePlugin/examples/ExampleEvents.h
-// Demonstrates every EventsService method.
+// Every EventsService method. The plugin owns one EventsDemoState (counters and tokens); the callbacks hold
+// a reference to it.
 //
-// Owned state (counters + tokens) lives in EventsDemoState; the plugin owns
-// one instance and passes it by ref to the draw function. The lifetime of
-// the subscriptions follows the lifetime of the state (cleaned up via
-// ~EventsService when the plugin disables).
+// Call UnsubscribeAll in OnDisable. The host drops a disabled plugin's subscriptions by itself, but only the
+// call clears `subscribed`: without it the next OnEnable would subscribe to nothing.
 
 #pragma once
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
@@ -29,8 +27,7 @@ struct EventsDemoState {
 
 inline void SubscribeAll(const PluginSDK::Context* ctx, EventsDemoState& s) {
     if (s.subscribed || !ctx) return;
-    // ctx() returns const Context*; service mutation goes through const_cast,
-    // identical pattern to what the Radar plugin uses.
+    // ctx() is const, and subscribing changes the service: hence the const_cast.
     auto& events = const_cast<PluginSDK::EventsService&>(ctx->Events);
     s.frameTok    = events.OnFrame       ([&s]{ s.frameCount.fetch_add(1); });
     s.areaTok     = events.OnAreaChange  ([&s]{ s.areaChangeCount.fetch_add(1); });

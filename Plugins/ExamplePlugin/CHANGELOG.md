@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.9
+
+- The UI Explorer no longer crashes on an element without children or freezes during a search.
+- "Scan & price inventory" prices the backpack; buff sorting, the hex viewer's size and the map projection are corrected.
+- The skill timing sampler assigns its samples by itself.
+- The open window no longer copies every entity of the area on each frame.
+
 ## 1.0.8
 
 - Path of Exile 2 patch 1.0.1: the Skills page and the waystone totals on the Inventory page use the game's new stat ids.
