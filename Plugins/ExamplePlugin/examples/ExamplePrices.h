@@ -4,6 +4,7 @@
 // up, never fetch them, and drop every price you kept when GetRevision() changes.
 //
 //   GetStatus()          trust prices only when .loaded; the category counts show how far the loading is
+//   GetOrigin()          the league and the source of the prices (HasOrigin(), POEFixer 429+)
 //   GetRates()           chaos per Divine Orb and per Exalted Orb
 //   LookupPrice()        a tolerant match by the (English) name; chaos, divine, exalt and the price source's
 //                        category. An exact name is cheap, a name without a price searches the whole database
@@ -125,6 +126,12 @@ inline void DrawPricesPanel(const PluginSDK::Context* ctx) {
     Show(I18n::TrF("prices_categories", { { "ok", Num("%d", st.catsOk) },
                                           { "pending", Num("%d", st.catsPending) },
                                           { "failed", Num("%d", st.catsFailed) } }));
+
+    // The league and the source are names and stay as they are in every language.
+    if (ctx->Prices.HasOrigin()) {
+        const PluginSDK::PriceOrigin origin = ctx->Prices.GetOrigin();
+        ImGui::Text("%s | %s", origin.league.empty() ? "-" : origin.league.c_str(), PluginSDK::PriceSourceName(origin.source));
+    }
 
     PluginSDK::PriceRates rates = ctx->Prices.GetRates();
     // Two rates on one line: the separator and its gaps are code (SameLine), not part of a text.

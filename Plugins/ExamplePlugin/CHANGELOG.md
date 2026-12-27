@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- New tab Currency Exchange (`ctx->Exchange`, POEFixer 430 and later): what the program's Currency Exchange does, its orders and rules, and one buy rule of the plugin's own with a total and a highest price. It is off until you tick it, and trading needs your permission at the top of the plugin's tab.
+- The Prices page shows the league and the source of the prices (`ctx->Prices.GetOrigin()`, POEFixer 429 and later).
+- Built with the plugin SDK headers of POEFixer 430.
+
 ## 1.0.9
 
 - The UI Explorer no longer crashes on an element without children or freezes during a search.

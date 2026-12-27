@@ -28,6 +28,9 @@
     <ClInclude Include="examples\ExampleEvents.h">
       <Filter>examples</Filter>
     </ClInclude>
+    <ClInclude Include="examples\ExampleExchange.h">
+      <Filter>examples</Filter>
+    </ClInclude>
     <ClInclude Include="examples\ExampleInventory.h">
       <Filter>examples</Filter>
     </ClInclude>

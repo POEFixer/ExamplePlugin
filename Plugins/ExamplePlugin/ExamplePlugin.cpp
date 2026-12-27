@@ -27,6 +27,7 @@
 #include "examples/ExampleEvents.h"
 #include "examples/ExampleLog.h"
 #include "examples/ExamplePrices.h"
+#include "examples/ExampleExchange.h"
 #include "SettingsFile.h"   // settings that survive a crash and a damaged file
 
 #include <filesystem>
@@ -303,6 +304,11 @@ public:
                 ImGui::EndTabItem();
             }
 
+            if (m_ShowExchange && ImGui::BeginTabItem(I18n::TrId("tab_exchange"))) {
+                m_exchange.Draw(ctx());
+                ImGui::EndTabItem();
+            }
+
             ImGui::EndTabBar();
         }
     }
@@ -440,6 +446,7 @@ private:
         out << "ShowLog=" << (m_ShowLog ? 1 : 0) << "\n";
         out << "ShowSkills=" << (m_ShowSkills ? 1 : 0) << "\n";
         out << "ShowPrices=" << (m_ShowPrices ? 1 : 0) << "\n";
+        out << "ShowExchange=" << (m_ShowExchange ? 1 : 0) << "\n";
         out << "WantsOverlay=" << (m_WantsOverlay ? 1 : 0) << "\n";
         out << "WindowAlpha=" << m_WindowAlpha << "\n";
         out << "ToggleKey=" << m_ToggleKey << "\n";
@@ -471,6 +478,7 @@ private:
             else if (key == "ShowLog")             m_ShowLog = (val == "1");
             else if (key == "ShowSkills")          m_ShowSkills = (val == "1");
             else if (key == "ShowPrices")          m_ShowPrices = (val == "1");
+            else if (key == "ShowExchange")        m_ShowExchange = (val == "1");
             else if (key == "WantsOverlay")        m_WantsOverlay = (val == "1");
             else if (key == "WindowAlpha") {
                 try { m_WindowAlpha = std::clamp(std::stof(val), 0.3f, 1.0f); } catch (...) {}
@@ -498,6 +506,7 @@ private:
     bool m_ShowLog = true;
     bool m_ShowSkills = true;
     bool m_ShowPrices = true;
+    bool m_ShowExchange = false;
     Examples::SkillsTabState m_skillsState;
     bool m_WantsOverlay = false;
     float m_WindowAlpha = 0.9f;
@@ -527,6 +536,7 @@ private:
         { I18n::Key("panel_inventory"), "inventory", &ExamplePlugin::m_ShowInventory, false, 0, I18n::Key("panel_inventory_tip") },
         { I18n::Key("panel_skills"), "skills", &ExamplePlugin::m_ShowSkills, true, 0, I18n::Key("panel_skills_tip") },
         { I18n::Key("panel_prices"), "prices", &ExamplePlugin::m_ShowPrices, true, 1, I18n::Key("panel_prices_tip") },
+        { I18n::Key("panel_exchange"), "exchange", &ExamplePlugin::m_ShowExchange, false, 1, I18n::Key("panel_exchange_tip") },
         { I18n::Key("panel_entities"), "entities", &ExamplePlugin::m_ShowEntities, true, 2, I18n::Key("panel_entities_tip") },
         { I18n::Key("panel_components"), "components", &ExamplePlugin::m_ShowComponentReader, false, 2, I18n::Key("panel_components_tip") },
         { I18n::Key("panel_ui_explorer"), "uiExplorer", &ExamplePlugin::m_ShowUiExplorer, false, 2, I18n::Key("panel_ui_explorer_tip") },
@@ -539,6 +549,7 @@ private:
     Examples::EntityList m_entityList;
     Examples::GroundItems m_groundItems;
     Examples::InventoryTab m_inventoryTab;
+    Examples::ExchangeDemo m_exchange;
     Examples::PluginUiExplorer m_UiExplorer;
     Examples::EventsDemoState m_eventsState;
     int m_logSentCount = 0;
@@ -556,6 +567,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* plugin) {
 POEFIXER_PLUGIN_INFO(
     "ExamplePlugin",
     "Example Plugin",
-    "1.0.9",
+    "1.1.0",
     "POEFixer",
     "Reference plugin for developers: live demos of every SDK service, from entities, buffs and inventories to the game UI tree, memory and prices.")

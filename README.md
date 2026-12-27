@@ -1,6 +1,6 @@
 # ExamplePlugin — POE2Fixer Plugin SDK Example
 
-Current version: 1.0.9
+Current version: 1.1.0
 
 Requires POE2Fixer 366 or newer.
 
@@ -17,6 +17,7 @@ ExamplePlugin draws an info window with one tab per part of the SDK. Its setting
 - **Flasks & Charms** (`ExampleFlasks.h`): the belt's flasks and charms with charges, cost per use, state and mods.
 - **Skills & Timing** (`ExampleSkills.h`): the skill in each bar slot with the DPS the game computed, a live table of every active skill, an animation timing sampler, and a skill's evaluated stats.
 - **Prices** (`ExamplePrices.h`): the host's price database: load status, conversion rates, a lookup by name, and the value of the backpack by item identity.
+- **Currency Exchange** (`ExampleExchange.h`, POE2Fixer 430 or later): what the program's Currency Exchange does, the orders and rules, and one buy rule of the plugin's own with a total, a highest price, Start and Stop. Trading needs the user's switch at the top of the plugin's tab.
 - **UI Explorer** (`ExampleUiExplorer.h`): walks the game's UI tree (`Ui.Read`, `Ui.GetChildren`, `Ui.ComputeScreenRect`) with element properties, a search by StringId and highlights over the game.
 - **Memory** (`ExampleMemory.h`): module base and size, the host's pattern addresses and a hex viewer, for what no other service covers.
 - **Components** (`ComponentReader.h`): the `Components` readers, enumerators and helpers on live entities, including items on the ground and ground effects.
@@ -109,7 +110,7 @@ older host). `examples/Text.h` is the short version of the rules; `PluginI18n.h`
 2. Rename the .vcxproj and main .cpp, give the project a new `ProjectGuid`, and add it to a solution (or copy `ExamplePlugin.sln` and point it at the new project)
 3. Subclass `PluginSDK::Plugin` and override the lifecycle hooks (see `ExamplePlugin.cpp`)
 4. Describe it once with `POEFIXER_PLUGIN_INFO(...)` after including `imgui.h` (id = folder and DLL name, display name, version `X.Y.Z`, author, one short description; see the end of `ExamplePlugin.cpp`). POE2Fixer refuses a DLL without it
-5. Use `ctx()->Service.Method(...)` to access game data (Game, Entities, Components, Inventory, Ui, Render, Terrain, Memory, Log, Events, Overlay, Flasks, Prices, Runeshape, Atlas, Sekhema)
+5. Use `ctx()->Service.Method(...)` to access game data (Game, Entities, Components, Inventory, Ui, Render, Terrain, Memory, Log, Events, Overlay, Flasks, Prices, Exchange, Runeshape, Atlas, Sekhema)
 6. Start `OnEnable()`, `DrawSettings()` and `DrawUI()` with `ImGui::SetCurrentContext(ctx()->ImGuiContext)` (`BindImGui()` in `ExamplePlugin.cpp`). With Settings -> "Separate menu window" `DrawSettings()` runs in the menu window's ImGui context and `DrawUI()` in the in-game overlay's, each with its own frame count, time, display size and windows: never compare `ImGui::GetFrameCount()`, ids or windows between the two, and in `DrawSettings()` take the game's size from `ctx()->Game.GetScreenSize()`, not `io.DisplaySize`
 7. Lay out `DrawSettings()` with `PluginUi.h` (cards, label columns, tips)
 8. Put every text a user reads in `lang/en.json` and draw it through `I18n::Tr` / `TrF` / `TrId` /
