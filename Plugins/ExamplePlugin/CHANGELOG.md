@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Built with the plugin SDK headers of POEFixer 431: the Currency Exchange tab also says so when an order was collected before the program saw how it ended. The rule then waits for you, as after an order you closed yourself.
+
 ## 1.1.0
 
 - New tab Currency Exchange (`ctx->Exchange`, POEFixer 430 and later): what the program's Currency Exchange does, its orders and rules, and one buy rule of the plugin's own with a total and a highest price. It is off until you tick it, and trading needs your permission at the top of the plugin's tab.
