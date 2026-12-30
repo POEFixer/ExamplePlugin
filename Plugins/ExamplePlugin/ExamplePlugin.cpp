@@ -23,6 +23,7 @@
 #include "examples/SdkStatus.h"
 #include "examples/ExampleRender.h"
 #include "examples/ExampleSkills.h"
+#include "examples/ExampleCharacter.h"
 #include "examples/ExampleTerrain.h"
 #include "examples/ExampleEvents.h"
 #include "examples/ExampleLog.h"
@@ -58,6 +59,8 @@ public:
         m_groundItems = {};
         m_inventoryTab = {};
         m_UiExplorer = {};
+        m_gameTooltip = {};
+        m_character = {};
         ctx()->Log.Info("ExamplePlugin v6 disabled");
     }
 
@@ -199,6 +202,7 @@ public:
         }   // the window ends here
         if (!m_ShowWindow) SaveSettings();       // closed from its title-bar X or gear menu
         m_UiExplorer.DrawHighlights();           // over the game, now that the window ended
+        m_gameTooltip.DrawFrame();
     }
 
     // The info window's contents: called only while the window is open and not collapsed (see DrawUI),
@@ -265,6 +269,7 @@ public:
             }
 
             if (m_ShowUiExplorer && ImGui::BeginTabItem(I18n::TrId("tab_ui_explorer"))) {
+                m_gameTooltip.Draw(ctx());
                 m_UiExplorer.Draw(ctx());
                 ImGui::EndTabItem();
             }
@@ -295,6 +300,7 @@ public:
             }
 
             if (m_ShowSkills && ImGui::BeginTabItem(I18n::TrId("tab_skills"))) {
+                m_character.Draw(ctx());
                 Examples::DrawSkillsPanel(ctx(), snapshot, m_skillsState);
                 ImGui::EndTabItem();
             }
@@ -551,6 +557,8 @@ private:
     Examples::InventoryTab m_inventoryTab;
     Examples::ExchangeDemo m_exchange;
     Examples::PluginUiExplorer m_UiExplorer;
+    Examples::GameTooltipCard m_gameTooltip;
+    Examples::CharacterCard m_character;
     Examples::EventsDemoState m_eventsState;
     int m_logSentCount = 0;
 };
@@ -567,6 +575,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* plugin) {
 POEFIXER_PLUGIN_INFO(
     "ExamplePlugin",
     "Example Plugin",
-    "1.1.1",
+    "1.1.2",
     "POEFixer",
     "Reference plugin for developers: live demos of every SDK service, from entities, buffs and inventories to the game UI tree, memory and prices.")

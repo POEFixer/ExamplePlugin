@@ -33,7 +33,7 @@ struct InventoryTab {
             m_scanned = m_pending = false;
         }
         if (!m_scanned || now - m_scannedAt > std::chrono::milliseconds(2000)) {
-            ctx->Inventory.Scan(-1);   // every inventory
+            ctx->Inventory.ScanEquipment();   // every inventory; Scan(-1) alone leaves worn gear unread
             m_scannedAt = now;
             m_scanned = m_pending = true;
         } else if (m_pending && now - m_scannedAt >= std::chrono::milliseconds(60)) {
@@ -222,7 +222,13 @@ inline void DrawInventoryPanel(
                     }
                     bool hasV0 = !std::isnan(mod.Value0);
                     bool hasV1 = !std::isnan(mod.Value1);
-                    if (hasV0 && hasV1)
+                    if (ctx->Inventory.HasAllModValues()) {   // POEFixer 438 and later: up to eight values
+                        std::string values;
+                        for (const int32_t value : mod.Values)
+                            values += (values.empty() ? ": " : ", ") + std::to_string(value);
+                        ImGui::Text("%s%s", mod.Name.c_str(), values.c_str());
+                    }
+                    else if (hasV0 && hasV1)
                         ImGui::Text("%s: %.0f - %.0f", mod.Name.c_str(), mod.Value0, mod.Value1);
                     else if (hasV0)
                         ImGui::Text("%s: %.0f", mod.Name.c_str(), mod.Value0);
@@ -230,6 +236,9 @@ inline void DrawInventoryPanel(
                         ImGui::Text("%s", mod.Name.c_str());
                     if (ImGui::IsItemHovered() && ImGui::IsItemClicked())
                         ImGui::SetClipboardText(mod.Name.c_str());
+                    // The value of each further stat (the first one is the line above).
+                    for (size_t k = 1; k < mod.StatKeys.size() && k < mod.Values.size(); ++k)
+                        ImGui::TextDisabled("    %s: %d", mod.StatKeys[k].c_str(), mod.Values[k]);
                     // The line as the game words it, "" when it has none.
                     float v0 = std::isnan(mod.Value0) ? 0.0f : mod.Value0;
                     float v1 = std::isnan(mod.Value1) ? 0.0f : mod.Value1;
@@ -257,6 +266,7 @@ inline void DrawInventoryPanel(
 
             if (open) {
                 const PluginSDK::ItemMods mods = ctx->Inventory.ReadItemMods(item.Address);
+                const PluginSDK::ItemDetails details = ctx->Inventory.ReadItemDetails(item.Address);
                 if (ImGui::BeginTable("ItemT", 2,
                     ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
                     ImGui::TableSetupColumn(I18n::TrId("common_name"), ImGuiTableColumnFlags_WidthFixed, 0.0f);
@@ -276,6 +286,20 @@ inline void DrawInventoryPanel(
                         labelCell("ItemLevel");    ImGui::Text("%d", mods.ItemLevel);
                         labelCell("IsIdentified"); ImGui::Text("%s", TrueFalse(mods.IsIdentified));
                         labelCell("IsCorrupted");  ImGui::Text("%s", TrueFalse(mods.IsCorrupted));
+                    }
+                    // Quality and sockets (POEFixer 438 and later). An amulet, a ring or a belt states no quality: that
+                    // is unknown, not 0 %.
+                    if (details.Supported) {
+                        labelCell(I18n::Tr("inventory_quality"));
+                        if (details.HasQuality) ImGui::Text("%d%%", details.Quality);
+                        else                    ImGui::TextDisabled("%s", I18n::Tr("common_unknown"));
+                        labelCell(I18n::Tr("inventory_sockets"));
+                        if (details.Status != 1) ImGui::TextDisabled("%s", I18n::Tr("common_unknown"));
+                        else ImGui::Text("%d / %d", static_cast<int>(details.Socketed.size()), details.SocketCount);
+                        for (const PluginSDK::SocketedItem& socketed : details.Socketed) {
+                            labelCell(("    #" + std::to_string(socketed.Socket + 1)).c_str());
+                            ImGui::TextUnformatted(socketed.Name.empty() ? socketed.Path.c_str() : socketed.Name.c_str());
+                        }
                     }
                     labelCell(I18n::Tr("inventory_stack")); ImGui::Text("%d", item.StackCount);
                     labelCell(I18n::Tr("common_path"));     ImGui::TextWrapped("%s", item.Path.c_str());

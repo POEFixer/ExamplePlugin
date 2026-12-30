@@ -49,6 +49,9 @@
     <ClInclude Include="examples\ExampleTerrain.h">
       <Filter>examples</Filter>
     </ClInclude>
+    <ClInclude Include="examples\ExampleCharacter.h">
+      <Filter>examples</Filter>
+    </ClInclude>
     <ClInclude Include="examples\ExampleUiExplorer.h">
       <Filter>examples</Filter>
     </ClInclude>

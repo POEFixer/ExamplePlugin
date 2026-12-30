@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.2
+
+- The Inventories page lists what the character wears: body armour, weapons of both sets, helmet, amulet, rings, gloves, boots, belt, flasks and charms, and the jewels in the passive tree (`ctx->Inventory.ScanEquipment()`; before POEFixer 426 they stay empty).
+- Each modifier shows all its values and stat keys (`Mod::Values`, `Mod::StatKeys`, POEFixer 438 and later).
+- An item shows its quality, its sockets and what stands in them (`ctx->Inventory.ReadItemDetails()`, POEFixer 438 and later). An amulet, a ring or a belt states no quality: that is shown as unknown, not as 0 %.
+- The Skills & Timing page lists the character's skill gems with their supports, level and quality (`ctx->Inventory.ReadSkillGems()`, POEFixer 438 and later).
+- The UI Explorer page says what the game's own tooltip belongs to and frames it (`ctx->Ui.ReadGameTooltip()`, POEFixer 438 and later).
+- The Skills page shows the character's class, ascendancy number, level and passives (`ctx->Game.ReadCharacterBuild()`, POEFixer 438 and later).
+- Built with the plugin SDK headers of POEFixer 438.
+
 ## 1.1.1
 
 - Built with the plugin SDK headers of POEFixer 431: the Currency Exchange tab also says so when an order was collected before the program saw how it ended. The rule then waits for you, as after an order you closed yourself.

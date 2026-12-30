@@ -1,10 +1,11 @@
-// The player's active skills, in five blocks:
+// The player's active skills, in five blocks, and his gems:
 //   0. Bar slots -> DPS: which skill sits in each slot of the skill bar, with the DPS the game computed for it.
 //   1. Live view: every active skill, each frame.
 //   2. Timing sampler: measures how long a skill's animation takes from Actor.AnimationId, and starts again when
 //      a speed buff changes. The way for a plugin that must know how long a skill takes.
 //   3. DAT inspector: the first bytes of a skill's details object (Memory.Read), to find new fields.
 //   4. Stat sets: the stats the game evaluated for a skill (EnumerateSkillStats), and its DPS among them.
+//   5. Gems: every skill gem with its supports, level and quality (ReadSkillGems, POEFixer 438 and later).
 #pragma once
 
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
@@ -41,6 +42,8 @@ struct SkillsTabState {
     uint64_t     prev_buffs_fingerprint = 0;
     int          dat_inspect_skill_index = -1;              // for DAT Inspector
     int          stat_sets_skill_index = -1;                // for Stat Sets / DPS block
+    PluginSDK::SkillGemList gems;                           // the last reading of the gems ...
+    double       gems_read_ms = 0.0;                        // ... and when it was made
 
     // The single-shot timer of the animation line: from Idle to the next Idle, whatever the animation. It has
     // nothing to do with `timings`, which belong to a skill.
@@ -117,6 +120,50 @@ inline std::vector<std::string> SkillKeys(const std::vector<PluginSDK::ActiveSki
     return keys;
 }
 
+// One gem and, indented below it, what stands in its sockets.
+inline void DrawGemRow(const PluginSDK::GemInfo& gem, bool ascendancy, int depth) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    const std::string& name = gem.Name.empty() ? gem.Path : gem.Name;
+    ImGui::Text("%*s%s", depth * 4, "", name.c_str());
+    if (ascendancy) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", I18n::Tr("skills_gem_ascendancy"));
+    }
+    // -1: not known. The level is the gem's own, without what gear and passives add.
+    ImGui::TableNextColumn();
+    if (gem.Level > 0) ImGui::Text("%d", gem.Level); else ImGui::TextDisabled("%s", I18n::Tr("common_unknown"));
+    ImGui::TableNextColumn();
+    if (gem.Quality >= 0) ImGui::Text("%d%%", gem.Quality); else ImGui::TextDisabled("%s", I18n::Tr("common_unknown"));
+    ImGui::TableNextColumn();
+    if (gem.SocketCount > 0) ImGui::Text("%d / %d", static_cast<int>(gem.Sockets.size()), gem.SocketCount);
+    for (const PluginSDK::GemInfo& inner : gem.Sockets) DrawGemRow(inner, false, depth + 1);
+}
+
+// Reads every gem and every support from the game: once a second, never on every frame.
+inline void DrawSkillGems(const PluginSDK::Context* ctx, SkillsTabState& state) {
+    if (!ctx->Inventory.HasSkillGems()) {
+        ImGui::TextDisabled("%s", I18n::Tr("skills_gems_need_host"));
+        return;
+    }
+    if (const double now = NowMs(); now - state.gems_read_ms >= 1000.0) {
+        state.gems_read_ms = now;
+        state.gems = ctx->Inventory.ReadSkillGems();
+    }
+    if (state.gems.Status <= 0) {
+        ImGui::TextDisabled("%s", state.gems.Status == 0 ? I18n::Tr("skills_gems_none") : I18n::Tr("skills_gems_unavailable"));
+        return;
+    }
+    if (!ImGui::BeginTable("GemsT", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) return;
+    ImGui::TableSetupColumn(I18n::TrId("skills_col_skill"));
+    ImGui::TableSetupColumn(I18n::TrId("skills_col_level"));
+    ImGui::TableSetupColumn(I18n::TrId("inventory_quality"));
+    ImGui::TableSetupColumn(I18n::TrId("inventory_sockets"));
+    ImGui::TableHeadersRow();
+    for (const PluginSDK::SkillGem& gem : state.gems.Gems) DrawGemRow(gem, gem.Ascendancy, 0);
+    ImGui::EndTable();
+}
+
 inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
                             const PluginSDK::Snapshot& snapshot,
                             SkillsTabState& state) {
@@ -183,6 +230,9 @@ inline void DrawSkillsPanel(const PluginSDK::Context* ctx,
             ImGui::EndTable();
         }
     }
+
+    // Block 5.
+    if (ImGui::CollapsingHeader(I18n::TrId("skills_gems"))) DrawSkillGems(ctx, state);
 
     // Block 1.
     if (ImGui::CollapsingHeader(I18n::TrId("skills_live_view"), ImGuiTreeNodeFlags_DefaultOpen)) {

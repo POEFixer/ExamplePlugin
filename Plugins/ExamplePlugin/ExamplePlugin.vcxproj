@@ -105,6 +105,7 @@
     <ClInclude Include="examples\ExampleRender.h" />
     <ClInclude Include="examples\ExampleSkills.h" />
     <ClInclude Include="examples\ExampleTerrain.h" />
+    <ClInclude Include="examples\ExampleCharacter.h" />
     <ClInclude Include="examples\ExampleUiExplorer.h" />
     <ClInclude Include="examples\SdkStatus.h" />
     <ClInclude Include="examples\Text.h" />
